@@ -1,6 +1,7 @@
 """Derived private locators. No checkout, report execution, prose or configuration payloads."""
 from collections import Counter
 import hashlib
+from functools import lru_cache
 import json
 from pathlib import Path
 import re
@@ -36,16 +37,15 @@ MARKERS = {
 }
 TOPICS = [(label, re.compile(pattern, re.I)) for label, pattern in MARKERS.items()]
 DECISION = re.compile(r"\b(?:DECIDED|OPEN|DEFERRED|TARGET|LATER|PROVISIONAL)\b")
-MAX_MARKERS = 250000
+def _line(value):
+    return tuple(sorted(set(DECISION.findall(value)))) + tuple(
+        label for label, pattern in TOPICS if pattern.search(value))
 
 
-def markers(text):
+def markers(text, lookup=_line):
     for line, value in enumerate(text.split("\n"), 1):
-        for state in sorted(set(DECISION.findall(value))):
-            yield line, state
-        for label, pattern in TOPICS:
-            if pattern.search(value):
-                yield line, label
+        for tag in (lookup(value) if len(value) <= 512 else _line(value)):
+            yield line, tag
 
 
 def _digest(obj):
@@ -105,6 +105,7 @@ def build(repo, db):
     db.executescript(SCHEMA)
     stats = Counter()
     docs = set()
+    lookup = lru_cache(maxsize=16384)(_line)
 
     def locate(oid, at, commit, path):
         groups = set(bench.categories(path.lower()))
@@ -126,7 +127,7 @@ def build(repo, db):
         stats["doc_candidates"] = len(docs)
         # Keep the report budget independent of additional documentation.
         for family in (candidates, docs.difference(candidates)):
-            for key, raw in bench.blobs(repo, family, stats):
+            for key, raw in bench.blobs(repo, family, stats, documents=family is not candidates):
                 oid = key.decode()
                 try:
                     text = raw.decode("utf-8-sig")
@@ -144,10 +145,7 @@ def build(repo, db):
                     stats["reports_with_metrics"] += int(stats["measurements"] > before)
                 if key in docs:
                     stats["examined_docs"] += 1
-                    for line, tag in markers(text):
-                        if stats["markers"] >= MAX_MARKERS:
-                            stats["markers_truncated"] = 1
-                            break
+                    for line, tag in markers(text, lookup):
                         db.execute("INSERT INTO experiment_markers VALUES(?,?,?)", (oid, line, tag))
                         stats["markers"] += 1
                         stats["marker_" + tag.lower()] += 1

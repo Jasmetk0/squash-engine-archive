@@ -75,17 +75,20 @@ def main():
              recovered=len(got),missing=len(gaps),targets=len(all_ids),requests=requests,
              git_ms=int((time.monotonic()-start)*1000),
              git_bytes=sum(p.stat().st_size for p in repo.rglob("*") if p.is_file()))
-        survey(repo)
         start=time.monotonic()
         emit(**experiments4.measure(repo),bench_ms=int((time.monotonic()-start)*1000))
-        start=time.monotonic()
-        emit(**git_index.build(repo),build_ms=int((time.monotonic()-start)*1000))
-        start=time.monotonic()
-        emit(**git_index.build(repo),warm_ms=int((time.monotonic()-start)*1000))
-        start=time.monotonic()
-        query=git_index.query(repo,path="README.md",limit=3)
-        emit(query_rows=len(query["rows"]),query_us=int((time.monotonic()-start)*1000000))
-
+        import csv
+        import benchmark_index
+        import project_memory
+        output=home/"measured.tsv"
+        stats=benchmark_index.export(repo, output)
+        count=0
+        with output.open(encoding="ascii") as stream:
+            for row in csv.DictReader(stream, delimiter="\t"):
+                project_memory.validate("benchmarks",row)
+                count+=1
+        g._check(count == stats["measurements"])
+        emit(verified_measurements=count)
 if __name__=="__main__":
     try:
         main()

@@ -13,10 +13,5 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
-      - name: Measure bounded public queries
-        run: |
-          git -c http.followRedirects=false fetch --depth=1 --no-tags https://github.com/Jasmetk0/squash-engine-archive.git '+refs/heads/history:refs/remotes/origin/history' '+refs/heads/statistics:refs/remotes/origin/statistics' '+refs/heads/conversations:refs/remotes/origin/conversations' '+refs/heads/events:refs/remotes/origin/events'
-          python3 -B memory_measure.py
-      - name: Inspect aggregate code history without running source
-        if: always()
+      - name: Validate expanded document and benchmark indexing
         run: python3 -B observe_code.py

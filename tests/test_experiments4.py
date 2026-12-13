@@ -55,6 +55,19 @@ class ExperimentEvidence(unittest.TestCase):
         self.assertIsNone(experiments.context(metric, {"sha":"a"*40})[1])
         self.assertIsNone(experiments.context(metric[:-1]+(0,), row)[3])
 
+    def test_document_pass_does_not_drop_later_batches(self):
+        bare = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        git._git(bare, "init", "--bare", "--template=")
+        blobs = {}
+        for data in (b"OPEN", b"OPEN\nDECIDED"):
+            oid = git._git(bare, "hash-object", "-w", "--stdin", data=data).strip()
+            blobs[oid] = data
+        stats = {"skipped_budget":0,"skipped_oversize":0}
+        with patch.object(bench, "BUDGET", 4), patch.object(bench, "LIMIT", 4):
+            self.assertEqual(len(list(bench.blobs(bare, blobs, stats))),1)
+            self.assertEqual(dict(bench.blobs(bare, blobs, stats, documents=True)), blobs)
+        self.assertEqual(list(experiments.markers("OPEN\nOPEN")),[(1,"OPEN"),(2,"OPEN")])
+
     def test_history_evidence_and_rollback(self):
         bare = Path(self.enterContext(tempfile.TemporaryDirectory()))
         git._git(bare, "init", "--bare", "--template=", "--initial-branch=buuk")

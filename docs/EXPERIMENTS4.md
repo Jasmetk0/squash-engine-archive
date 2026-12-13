@@ -35,4 +35,4 @@ ORDER BY s.at_unix DESC,s.publisher,m.blob,m.line
 LIMIT 5
 ~~~
 
-`experiments4.measure(repo)` provede stejný výpočet v paměti a vrátí pouze počty. Rozpočet je 2 MiB na blob a odděleně 96 MiB pro reporty a 96 MiB pro další dokumentaci, nejvýše 120 000 měření a 250 000 značek. Počet kandidátů, načtených souborů, odmítnutých záznamů a dosažení limitu vyhodnocuj zvlášť. Nejde o počet nezávislých experimentů. Objem examined_bytes měří zpracovaný nekomprimovaný obsah, ne síťový přenos.
+`experiments4.measure(repo)` provede stejný výpočet v paměti a vrátí pouze počty. Rozpočet pro reporty je 2 MiB na blob a 96 MiB celkem, nejvýše 120 000 měření. Ostatní soukromé dokumenty se procházejí po dávkách s limitem 32 MiB na jednotlivý blob. Při překročení limitu se zachová původní Git objekt a započítá se mezera v analýze. Počet kandidátů, načtených souborů, odmítnutých záznamů a dosažení limitu vyhodnocuj zvlášť. Nejde o počet nezávislých experimentů. Objem examined_bytes měří zpracovaný nekomprimovaný obsah, ne síťový přenos.
