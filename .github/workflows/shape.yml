@@ -1,0 +1,38 @@
+name: Public schema contract
+on:
+  push:
+    branches: [archive/coverage-v2]
+    paths: ['.github/workflows/shape.yml']
+permissions:
+  contents: read
+jobs:
+  contract:
+    if: github.repository == 'Jasmetk0/squash-engine-archive'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PY'
+          import census, timeline, activity, os, re, traceback, json
+          c=census.Client(os.environ["GITHUB_TOKEN"])
+          timeline.verify_source(c)
+          items,links=c.get(census.BASE+"/activity",per_page=3)
+          for row in items[:1]:
+              try:
+                  activity.project("activity",row)
+              except Exception as e:
+                  print([x.lineno for x in traceback.extract_tb(e.__traceback__)])
+              safe={}
+              for key in ["pushed_at","activity_type","push_type","id","created_at","updated_at","ref","before","after","timestamp","actor","node_id","type","date","commit_id","head_sha","ref_name"]:
+                  if key in row:
+                      val=row[key]
+                      safe[key]=[type(val).__name__,len(str(val)),str(val).isdecimal()]
+                      if key.endswith("_at") and re.fullmatch(r"[0-9T:Z.+-]{10,40}",str(val)): safe[key].append(val)
+              print(json.dumps(safe))
+              print("unknown fields",len(row)-len(safe))
+          PY
