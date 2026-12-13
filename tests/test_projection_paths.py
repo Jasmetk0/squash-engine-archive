@@ -42,7 +42,8 @@ class ProjectionPaths(unittest.TestCase):
                            ("conversations", "conversations")):
             folder = (self.base / slot).resolve()
             folder.mkdir()
-            self.assertEqual(paths.verification(slot, mode), folder)
+            # Windows may return an 8.3 alias for the temporary directory.
+            self.assertTrue(paths.verification(slot, mode).samefile(folder))
             self.assertEqual(paths.verification("projection", mode), root)
 
     def test_previous_and_linked_inputs_are_not_reused(self):
