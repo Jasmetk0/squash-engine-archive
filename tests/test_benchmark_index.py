@@ -16,6 +16,15 @@ class Reports(unittest.TestCase):
         rows = list(b.measures(text, path, stats))
         return rows, stats["invalid_records"]
 
+    def test_nested_metrics_recognize_only_explicit_units(self):
+        data = '{"compare":{"cases":[{"build_wall_s":1.1,"restart":{"wall_s":2},"last5_save_wall_s":[3,4]}]},"seconds":50}'
+        rows, invalid = self.collect(data,b"docs/evidence/run.json")
+        self.assertEqual(invalid,0)
+        self.assertEqual([x[2][1] for x in rows],["build_wall","wall","last5_wall","last5_wall"])
+        data = '{"phase":"secret","read":1,"status":200,"bytes":32,"seconds":7}'
+        self.assertEqual(len(self.collect(data)[0]),0)
+        self.assertEqual(len(self.collect(data,b"docs/evidence/native-long-run-reads-sample.json")[0]),2)
+
     def test_strict_keys_and_limits(self):
         rows, invalid = self.collect(
             '{"players":1040,"week":16,"wall_seconds":1.2345,"label":"save",'
@@ -79,7 +88,10 @@ class Reports(unittest.TestCase):
             git("-C", "work", "commit", "-m", "deleted")
             git("-C", "work", "merge", "--no-ff", "experiment", "-m", "merge")
             git("clone", "--bare", "work", "repo.git")
-            stats = b.export(bare, out)
+            catalog=Path(root,"catalog.tsv")
+            stats = b.export(bare, out, catalog)
+            self.assertNotIn("SECRET",catalog.read_text())
+            self.assertEqual(len(catalog.read_text().splitlines()),4)
             self.assertTrue(all(type(v) is int for v in stats.values()))
             self.assertEqual(stats["history_commits"], 4)
             self.assertEqual(stats["candidate_blobs"], 3)

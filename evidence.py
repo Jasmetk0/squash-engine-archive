@@ -18,7 +18,7 @@ from ledger import require
 import timeline
 import vaultgit
 
-FILES={"statistics":{"daily.tsv","benchmarks.tsv","timeline.tsv"},
+FILES={"statistics":{"daily.tsv","benchmarks.tsv","timeline.tsv","reports.tsv"},
        "conversations":{"conversations.tsv"}}
 
 
@@ -87,7 +87,7 @@ def statistics(token, root, start):
         require(counts["prs_created"]==totals["pulls"] and counts["issues_created"]==totals["issues"])
         require(counts["prs_merged"]==totals["merged"])
         print(json.dumps(counts),flush=True)
-        perf=benchmark_index.export(bare,root/"benchmarks.tsv")
+        perf=benchmark_index.export(bare,root/"benchmarks.tsv",root/"reports.tsv")
         require(perf["history_commits"]==snap["commits"])
     client.deadline=time.monotonic()+60
     timeline.verify_source(client)
@@ -102,6 +102,7 @@ def statistics(token, root, start):
           "Počet změněných řádků neměří velikost aplikace ani produktivitu.\n\n"
           f"[Časová osa](timeline.tsv) zahrnuje {totals['pulls']} PR a {totals['issues']} Issues. "
           "Uzavřená PR zahrnují i sloučená. Dřívější znovuotevření mohou chybět.\n\n"
+          f"[Katalog](reports.tsv) rozlišuje {perf['candidate_blobs']} unikátních verzí možných reportů. "
           f"[Měření](benchmarks.tsv) obsahují {perf['measurements']} přesně rozpoznaných hodnot. "
           "SHA odkazuje na commit s reportem. Měřená revize může být jiná. "
           "Nulový týden nebo počet hráčů znamená neznámou hodnotu. Neznámé formáty se nedopočítávají.\n")

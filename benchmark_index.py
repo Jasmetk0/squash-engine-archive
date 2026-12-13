@@ -25,6 +25,15 @@ OID = rb"[0-9a-f]{40}"
 KNOWN = (b"docs/diagnostics/cold_context_acceleration_20261210/full_pass/",
          b"docs/diagnostics/semantic_replay_acceleration_20261209/full_pass/")
 FIELDS = {
+    "wall_s": ("wall","s"), "cpu_s": ("cpu","s"), "thread_cpu_seconds": ("thread_cpu","s"),
+    "build_wall_s": ("build_wall","s"), "request_wall_s":("request_wall","s"),
+    "request_cpu_s": ("request_cpu","s"), "get_wall_s":("get_wall","s"),
+    "save_wall_s": ("save_wall","s"), "build_peak_rss_kib":("build_peak_rss","KiB"),
+    "final_sqlite_bytes": ("final_sqlite","bytes"), "final_wal_bytes":("final_wal","bytes"),
+    "wal_bytes": ("wal","bytes"), "saved_payload_bytes": ("saved_payload","bytes"),
+    "largest_saved_payload_bytes": ("largest_payload","bytes"),
+    "stored_payload_column_bytes":("payload_column","bytes"), "node_body_bytes":("node_body","bytes"),
+    "statement_bytes":("statements","bytes"), "parameter_bytes":("parameters","bytes"),
     "wall_seconds": ("wall", "s"), "elapsed_seconds": ("elapsed", "s"),
     "cpu_seconds": ("cpu", "s"), "duration_seconds": ("duration", "s"),
     "duration_ms": ("duration", "ms"), "wall_ms": ("wall", "ms"),
@@ -214,13 +223,32 @@ def unique(pairs):
     return obj
 
 
-def json_metrics(line, known):
+def nested(obj, known, reads):
+    # Visit a numeric field once. Only use the context of its own record.
+    if isinstance(obj, list):
+        for entry in obj:
+            yield from nested(entry, known, reads)
+    elif isinstance(obj, dict):
+        yield from record(obj, known)
+        if reads and {"phase","read","status","bytes","seconds"} <= obj.keys():
+            for key,metric,unit in (("seconds","request","s"),("bytes","response","bytes")):
+                n=numeric(obj[key])
+                if n is not None:
+                    yield "read",metric,n,unit,0,0
+        for key,value in obj.items():
+            if key=="last5_save_wall_s" and isinstance(value,list) and len(value)<=5:
+                for sample in value:
+                    n=numeric(sample)
+                    if n is not None:
+                        yield "save","last5_wall",n,"s",0,0
+            elif isinstance(value,(list,dict)):
+                yield from nested(value,known,reads)
+
+
+def json_metrics(line, known, reads=False):
     obj = json.loads(line, parse_float=Decimal, object_pairs_hook=unique,
                      parse_constant=lambda _: require(False))
-    for entry in obj if isinstance(obj, list) else (obj,):
-        if isinstance(entry, dict):
-            yield from record(entry, known)
-            yield from record(entry.get("report"))
+    yield from nested(obj,known,reads)
 
 
 def measures(text, path, stats):
@@ -251,13 +279,13 @@ def measures(text, path, stats):
     for i, line in enumerate(lines, 1):
         if line.strip():
             try:
-                for j, measurement in enumerate(json_metrics(line, known), 1):
+                for j, measurement in enumerate(json_metrics(line, known, path.startswith(b"docs/evidence/native-long-run-reads-")), 1):
                     yield i, j, measurement
             except (ValueError, RecursionError, InvalidOperation):
                 stats["invalid_records"] += 1
 
 
-def export(bare_repo: Path, output: Path):
+def export(bare_repo: Path, output: Path, catalog=None):
     require(git(bare_repo, "rev-parse", "--is-bare-repository") == b"true\n")
     stats = {c + "_" + suffix: 0 for c in CATEGORIES for suffix in ("commits", "changes")}
     stats.update(history_commits=0, scanned_blobs=0, scanned_bytes=0, skipped_oversize=0,
@@ -265,6 +293,7 @@ def export(bare_repo: Path, output: Path):
                  measurements=0, skipped_rows=0)
     candidates = history(bare_repo, stats)
     stats["candidate_blobs"] = len(candidates)
+    observed = {}
     with output.open("x", encoding="ascii", newline="\n") as stream:
         stream.write(HEADER.replace(" ", "\t") + "\n")
         for oid, body in blobs(bare_repo, candidates, stats):
@@ -276,9 +305,11 @@ def export(bare_repo: Path, output: Path):
                 text = None
             if text is None or "\0" in text:
                 stats["skipped_binary"] += 1
+                observed[oid] = ("binary",len(body),0,0)
                 continue
             stats["scanned_blobs"] += 1
             found = False
+            prior,invalid=stats["measurements"],stats["invalid_records"]
             for line, ordinal, measurement in measures(text, path, stats):
                 if stats["measurements"] >= MAX_ROWS:
                     stats["skipped_rows"] += 1
@@ -288,4 +319,15 @@ def export(bare_repo: Path, output: Path):
                 stream.write("\t".join(map(str, row)) + "\n")
                 stats["measurements"] += 1
             stats["blobs_with_metrics"] += int(found)
+            observed[oid] = ("indexed" if found else "unparsed",len(body),
+                             stats["measurements"]-prior,stats["invalid_records"]-invalid)
+    if catalog is not None:
+        with catalog.open("x", encoding="ascii", newline="\n") as out:
+            out.write("commit_sha\tcommitter_unix\tblob_sha\tformat\tstatus\tbytes\tmeasurements\tinvalid\n")
+            for oid in sorted(candidates):
+                stamp, commit, path = candidates[oid]
+                fmt=path.rsplit(b".",1)[-1].decode("ascii")
+                require(fmt in ("json","jsonl","md"))
+                fields=observed.get(oid,("over_limit",0,0,0))
+                out.write("\t".join(map(str,(commit,stamp,oid.decode("ascii"),fmt,*fields)))+"\n")
     return stats

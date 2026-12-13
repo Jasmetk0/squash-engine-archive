@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        dataset: [conversations]
+        dataset: [statistics]
     concurrency:
       group: evidence-${{ matrix.dataset }}
       cancel-in-progress: false
@@ -41,7 +41,7 @@ jobs:
           sha256sum --strict -c SHA256SUMS
           git init -q -b "$DATASET" --template=
           case "$DATASET" in
-            statistics) git add -- daily.tsv benchmarks.tsv timeline.tsv ;;
+            statistics) git add -- daily.tsv benchmarks.tsv timeline.tsv reports.tsv ;;
             conversations) git add -- conversations.tsv ;;
             *) exit 1 ;;
           esac
