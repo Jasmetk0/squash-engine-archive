@@ -1,0 +1,21 @@
+name: Verify archive
+on:
+  push:
+    branches: [archive/foundation-v1, buuk]
+  pull_request:
+    branches: [buuk]
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.repository == 'Jasmetk0/squash-engine-archive' && (github.event_name != 'pull_request' || github.head_ref != 'archive/foundation-v1' || github.event.pull_request.head.repo.full_name != github.repository)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: |
+          python3 --version
+          git --version
+          python3 -m unittest discover -s tests -v

@@ -221,3 +221,21 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# All vaults must live outside this checkout, on private storage.
+*.sqlite*
+*.db
+*.bundle
+*.jsonl*
+*.zip
+*.tar*
+*.gz
+*.pack
+*.pem
+*.key
+vault/
+private/
+rescue/
+objects/
+raw/
+dashboard.html
