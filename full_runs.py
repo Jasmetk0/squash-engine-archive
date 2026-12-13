@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 import hashlib
 import json
 import os
-from pathlib import Path
+import projection_paths as paths
 import sys
 import time
 
@@ -103,7 +103,9 @@ def publish(root):
     client.deadline=time.monotonic()+3600
     start=now()
     prev=root.parent/"previous.tsv"
-    (root/"runs.tsv").rename(prev)
+    # Reserve the previous snapshot exclusively, even if another job raced us.
+    os.link(root/"runs.tsv", prev)
+    (root/"runs.tsv").unlink()
     stats=snapshot(client,prev,root/"runs.tsv")
     print(json.dumps(stats),flush=True)
     m["runs"]=stats
@@ -133,7 +135,7 @@ def publish(root):
 
 if __name__=="__main__":
     try:
-        publish(Path(sys.argv[1]))
+        publish(paths.reconciliation(sys.argv[1]))
     except Exception as e:
         import traceback
         print(json.dumps(dict(gap=e.code if isinstance(e,census.Gap) else 0,

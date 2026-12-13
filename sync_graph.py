@@ -2,7 +2,7 @@
 from collections import Counter
 import json
 import os
-from pathlib import Path
+import projection_paths as paths
 import sys
 import time
 
@@ -129,7 +129,7 @@ def run(prior,out):
 
 if __name__=="__main__":
     try:
-        run(Path(sys.argv[1]),Path(sys.argv[2]))
+        run(paths.prior_projection(sys.argv[1]), paths.new_projection(sys.argv[2]))
     except Exception as e:
         import traceback
         print(json.dumps(dict(lines=[x.lineno for x in traceback.extract_tb(e.__traceback__)])))

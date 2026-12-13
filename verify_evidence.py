@@ -5,7 +5,7 @@ from datetime import date, timedelta
 from decimal import Decimal
 import hashlib
 import json
-from pathlib import Path
+import projection_paths as paths
 import re
 import sys
 
@@ -110,7 +110,7 @@ def check(root,mode):
 
 if __name__=="__main__":
     try:
-        print(json.dumps(check(Path(sys.argv[1]),sys.argv[2])))
+        print(json.dumps(check(paths.verification(sys.argv[1], sys.argv[2]), sys.argv[2])))
     except Exception as e:
         import traceback
         print(json.dumps(dict(lines=[x.lineno for x in traceback.extract_tb(e.__traceback__)])))

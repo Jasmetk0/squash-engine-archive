@@ -30,7 +30,9 @@ jobs:
       - name: Reconcile public run IDs against the live API
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: python3 full_runs.py "$RUNNER_TEMP/projection"
+        run: |
+          cd "$RUNNER_TEMP"
+          python3 -E -s "$GITHUB_WORKSPACE/full_runs.py" projection
       - name: Append the projection only to this archive's history branch
         env:
           GH_TOKEN: ${{ github.token }}

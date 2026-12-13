@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import projection_paths as paths
 import re
 import sys
 import tempfile
@@ -156,7 +157,7 @@ def build(mode, root):
 
 if __name__=="__main__":
     try:
-        build(sys.argv[1],Path(sys.argv[2]))
+        build(sys.argv[1], paths.new_projection(sys.argv[2]))
     except Exception as e:
         import traceback
         print(json.dumps(dict(gap=e.code if isinstance(e,census.Gap) else 0,

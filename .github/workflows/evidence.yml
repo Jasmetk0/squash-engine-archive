@@ -29,8 +29,9 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
-          python3 evidence.py "$DATASET" "$RUNNER_TEMP/projection"
-          python3 verify_evidence.py "$RUNNER_TEMP/projection" "$DATASET"
+          cd "$RUNNER_TEMP"
+          python3 -E -s "$GITHUB_WORKSPACE/evidence.py" "$DATASET" projection
+          python3 -E -s "$GITHUB_WORKSPACE/verify_evidence.py" projection "$DATASET"
       - name: Preserve the prior observation as the only parent
         shell: bash
         env:

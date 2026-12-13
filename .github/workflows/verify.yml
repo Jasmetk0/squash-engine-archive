@@ -68,5 +68,5 @@ jobs:
             for name in README.md metrics.json SHA256SUMS $files; do
               git show "FETCH_HEAD:$name" > "$RUNNER_TEMP/$dataset/$name"
             done
-            python verify_evidence.py "$RUNNER_TEMP/$dataset" "$dataset"
+            (cd "$RUNNER_TEMP" && python -E -s "$GITHUB_WORKSPACE/verify_evidence.py" "$dataset" "$dataset")
           done

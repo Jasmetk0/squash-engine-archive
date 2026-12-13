@@ -181,7 +181,10 @@ def blobs(repo, candidates, stats):
             pos += size
             require(raw[pos:pos+1] == b"\n")
             pos += 1
-            check = hashlib.sha1(b"blob " + str(size).encode() + b"\0" + body).hexdigest()
+            # Match the source repository's Git object format only.
+            # Public manifests and stored originals are verified with SHA-256.
+            check = hashlib.sha1(b"blob " + str(size).encode() + b"\0" + body,
+                                 usedforsecurity=False).hexdigest()
             require(check.encode() == oid)
             yield oid, body
         require(pos == len(raw))
