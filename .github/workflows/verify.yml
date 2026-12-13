@@ -38,9 +38,12 @@ jobs:
         run: |
           set -euo pipefail
           url=https://github.com/Jasmetk0/squash-engine-archive.git
-          git -c http.followRedirects=false fetch --depth=1 --no-tags "$url" refs/heads/history
+          git -c http.followRedirects=false fetch --depth=2 --no-tags "$url" refs/heads/history
           mkdir "$RUNNER_TEMP/receipt"
           for name in SHA256SUMS refs.tsv runs.tsv timeline.tsv expiry.tsv commits.tsv census.json metrics.json index.html README.md; do
             git show "FETCH_HEAD:$name" > "$RUNNER_TEMP/receipt/$name"
           done
-          python audit_public.py "$RUNNER_TEMP/receipt"
+          git show FETCH_HEAD^:runs.tsv > "$RUNNER_TEMP/previous.tsv"
+          hash=$(git show FETCH_HEAD^:SHA256SUMS | awk '$2=="runs.tsv" {print $1}')
+          test "$hash" = "$(sha256sum "$RUNNER_TEMP/previous.tsv" | cut -d' ' -f1)"
+          python audit_public.py "$RUNNER_TEMP/receipt" "$RUNNER_TEMP/previous.tsv"

@@ -39,3 +39,17 @@ class Audit(unittest.TestCase):
         self.file.write_text(header+row*2)
         with self.assertRaises(ValueError):
             a.deadlines(self.file,report)
+
+    def test_retained_ids_and_changed_state_are_independent(self):
+        before={"1":"a b c d 7 queued".split(),"2":"a b c d 7 queued".split()}
+        after={"1":"a b c d 8 queued".split(),"2":"a b c d 8 completed success".split(),
+               "3":"a b c d 8 queued".split()}
+        stats=dict(previously_seen=2,row_count=3,new=1,changed=2)
+        result=a.continuity(before,after,stats)
+        self.assertEqual(result["states_changed"],1)
+        self.assertEqual(result["versions_changed"],2)
+        with self.assertRaises(ValueError):
+            a.continuity(before,after,dict(stats,changed=1))
+        after["4"]=after.pop("1")
+        with self.assertRaises(ValueError):
+            a.continuity(before,after,stats)

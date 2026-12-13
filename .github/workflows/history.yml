@@ -35,7 +35,11 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           python3 public.py "$RUNNER_TEMP/projection"
-          python3 audit_public.py "$RUNNER_TEMP/projection"
+          if [[ -f "$RUNNER_TEMP/previous.tsv" ]]; then
+            python3 audit_public.py "$RUNNER_TEMP/projection" "$RUNNER_TEMP/previous.tsv"
+          else
+            python3 audit_public.py "$RUNNER_TEMP/projection"
+          fi
       - name: Append the projection only to this archive's history branch
         env:
           GH_TOKEN: ${{ github.token }}

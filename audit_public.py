@@ -102,7 +102,16 @@ def deadlines(path, report):
     return periods
 
 
-def audit(root):
+def continuity(before, after, stats):
+    require(set(before)<=set(after))
+    require(stats["row_count"]==len(after) and stats["previously_seen"]==len(before))
+    require(stats["new"]==len(after)-len(before))
+    require(stats["changed"]==counts(row for key,row in before.items() if row!=after[key]))
+    return dict(preserved=len(before),added=stats["new"],versions_changed=stats["changed"],
+                states_changed=counts(row for key,row in before.items() if row[5:7]!=after[key][5:7]))
+
+
+def audit(root, previous_runs=None):
     size=checksums(root)
     c=json.loads((root/"census.json").read_bytes())
     m=json.loads((root/"metrics.json").read_bytes())
@@ -111,6 +120,10 @@ def audit(root):
     require(timeline.aggregate(root/"timeline.tsv")==m["timeline"])
     rows,_,_=runindex._load(root/"runs.tsv")
     require(len(rows)==m["runs"]["row_count"])
+    continuity_stats=None
+    if previous_runs is not None:
+        previous,_,_=runindex._load(previous_runs)
+        continuity_stats=continuity(previous,rows,m["runs"])
     refs={}
     for kind,ident,oid in tsv(root/"refs.tsv","kind id sha"):
         require((kind,ident) not in refs and re.fullmatch("[a-f0-9]{40}",oid))
@@ -122,7 +135,7 @@ def audit(root):
     with (root/"timeline.tsv").open(encoding="ascii",newline="") as f:
         next(f)
         timeline_rows=[timeline.Row.parse(line) for line in f]
-    return dict(public_bytes=size,commits=len(parents),buuk_reachable=depth,
+    return dict(continuity=continuity_stats,public_bytes=size,commits=len(parents),buuk_reachable=depth,
                 buuk_count_matches=depth==c.get("commits_buuk") if "commits_buuk" in c else None,
                 refs_missing_from_graph=counts(oid for oid in refs.values() if oid not in parents),
                 head_differences=counts(r for r in timeline_rows if r.kind=="pr" and
@@ -135,6 +148,8 @@ def audit(root):
 
 if __name__=="__main__":
     try:
-        print(json.dumps(audit(Path(sys.argv[1])),sort_keys=True))
+        require(len(sys.argv) in (2,3))
+        previous=Path(sys.argv[2]) if len(sys.argv)==3 else None
+        print(json.dumps(audit(Path(sys.argv[1]),previous),sort_keys=True))
     except Exception:
         sys.exit("Public snapshot integrity check failed")
