@@ -22,7 +22,7 @@ ISSUE={"assigned","unassigned","closed","commented","merged","referenced","renam
        "cross-referenced","added_to_project","removed_from_project","mentioned","subscribed","unsubscribed",
        "deployed","deployment_environment_changed","automatic_base_change_succeeded","auto_merge_enabled",
        "auto_merge_disabled","committed","closed_as_not_planned","closed_as_completed"}
-CONFIG={"feed":("/events",3),"activity":("/activity",200),"issues":("/issues/events",100)}
+CONFIG={"feed":("/events",3),"activity":("/activity",470),"issues":("/issues/events",100)}
 HEADER="group\tid\tat\ttype\tnumber\tbefore\tafter\tref_sha256\n"
 
 
@@ -39,7 +39,8 @@ def project(family, record):
         census.check(re.fullmatch("[1-9][0-9]{0,18}",ident))
         ident=int(ident)
     census.check(census.number(ident)>0)
-    when=census.timestamp(record["pushed_at" if family=="activity" else "created_at"])
+    when=census.timestamp((record.get("timestamp") or record["pushed_at"])
+                          if family=="activity" else record["created_at"])
     number=0
     before=after=ref="-"
     if family=="feed":
@@ -88,7 +89,8 @@ def collect(client,output):
             rows={}
             types=Counter()
             gaps=duplicates=pages=0
-            while pos and pages<limit and client.requests<client.limit-1 and not client.stop:
+            while (pos and pages<limit and client.requests<client.limit-1 and not client.stop
+                   and getattr(client,"remaining",9999)>25):
                 key=tuple(sorted(pos.items()))
                 if key in cursors:
                     gaps+=1
@@ -112,6 +114,8 @@ def collect(client,output):
                             rows[row[1]]=row
                             types[row[3]]+=1
                     pos=following(path,links)
+                    if page and not rows and gaps>=len(page):
+                        raise RuntimeError("unrecognized activity schema")
                 except (census.Gap,ValueError,KeyError,TypeError):
                     gaps+=1
                     break

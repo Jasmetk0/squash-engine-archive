@@ -6,6 +6,11 @@ import activity as a
 
 
 class EventTests(TestCase):
+    def test_current_api_timestamp(self):
+        row=a.project("activity",dict(id=4,ref="private",timestamp="2026-01-01T01:00:00Z",
+                    activity_type="push",after="b"*40))
+        self.assertEqual(row[2:4],("2026-01-01T01:00:00Z","push"))
+
     def test_strict_scope_and_cursor(self):
         for target in ("https://bad.example/repositories/1195215286/activity?after=c",
                        "https://api.github.com/repositories/1195215286/issues?after=c",

@@ -118,11 +118,12 @@ def build(mode, root):
         metrics,description=statistics(token,root,start)
     elif mode=="events":
         client=census.Client(token)
-        client.limit=310
+        client.limit=580
         client.deadline=time.monotonic()+1200
         result=activity.collect(client,root/"events.tsv")
         require(any(item["rows"] for item in result.values()))
-        metrics=dict(sources=result,requests=client.requests,response_bytes=client.response_bytes)
+        metrics=dict(sources=result,requests=client.requests,response_bytes=client.response_bytes,
+                     remaining=getattr(client,"remaining",-1))
         description=("# Veřejné události a pohyby větví\n\n"
              f"[Pozorované události](events.tsv) ze tří rozhraní. "
              f"Aktivita repozitáře {result['activity']['rows']}, historie Issues a PR {result['issues']['rows']}, "
