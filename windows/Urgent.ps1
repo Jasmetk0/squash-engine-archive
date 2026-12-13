@@ -93,7 +93,7 @@ if ($drive.AvailableFreeSpace -le (($MaxMiB + 2048) * 1MB)) { throw 'Nedostatek 
 $repo = [IO.Directory]::GetParent($PSScriptRoot).FullName
 $python = (Get-Command python.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
 $child = New-RescueProcess $base $python $repo $Hours $MaxMiB
-if ($python -match '\\WindowsApps\\') { throw 'Je potreba skutecny python.exe.' }
+Assert-ArchiveProgram $python 'python.exe'
 foreach ($path in @($python, $repo, "$repo\urgent.py", $PSScriptRoot)) {
     Assert-OrdinaryItem ([IO.File]::GetAttributes($path))
 }
