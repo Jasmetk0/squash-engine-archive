@@ -24,15 +24,14 @@ jobs:
           python --version
           git --version
           python -m unittest discover -s tests -v
-      - name: Check real public Git inventory and offline restore on disposable disk
+      - name: Validate Windows setup without activation
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: .\windows\Test-Setup.ps1
+      - name: Audit the public source by GET only
         if: github.event_name == 'push' && runner.os == 'Linux'
-        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
-          python - <<'PY'
-          import json, tempfile, pathlib, vaultgit
-          with tempfile.TemporaryDirectory() as d:
-              root = pathlib.Path(d)
-              info = vaultgit.capture(root)
-              assert info == vaultgit.restore(root, root / "trial.git")
-              print(json.dumps({k:v for k,v in info.items() if type(v) is int}))
-          PY
+          python census.py --output "$RUNNER_TEMP/census.json" --index "$RUNNER_TEMP/observed" --urgent
+          python timeline.py --output "$RUNNER_TEMP/timeline.tsv"
