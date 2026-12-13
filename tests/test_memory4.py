@@ -28,6 +28,14 @@ def timeline(n, state="closed"):
 
 
 class Memory(unittest.TestCase):
+    def test_new_public_measurement_vocabulary(self):
+        for metric, unit in list(m.bench.EXTRA_TABLE.values()) + list(m.bench.FIELDS.values()):
+            m.validate("benchmarks", {"metric":metric, "unit":unit})
+        with self.assertRaises(ValueError):
+            m.validate("benchmarks", {"unit":"unreviewed"})
+        with self.assertRaises(ValueError):
+            m.validate("benchmarks", {"metric":"unreviewed"})
+
     def test_pagination_bound_to_filters_and_snapshot(self):
         data = snap(timeline=[timeline(i) for i in range(1, 21)])
         rows, cursor = [], None

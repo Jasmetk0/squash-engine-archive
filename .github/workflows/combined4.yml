@@ -28,3 +28,17 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit 1 }
           .\windows\Test-Setup.ps1
           .\windows\Test-Urgent.ps1
+      - name: Validate historical attempts and run a no-publication refresh
+        if: runner.os == 'Linux'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          cd "$RUNNER_TEMP"
+          python3 -E -s -B "$GITHUB_WORKSPACE/attempt_index.py" refresh
+          cd projection
+          sha256sum --strict -c SHA256SUMS
+      - name: Verify the full public query vocabulary
+        if: runner.os == 'Linux' && always()
+        run: |
+          git -c http.followRedirects=false fetch --depth=1 --no-tags https://github.com/Jasmetk0/squash-engine-archive.git '+refs/heads/history:refs/remotes/origin/history' '+refs/heads/statistics:refs/remotes/origin/statistics' '+refs/heads/conversations:refs/remotes/origin/conversations' '+refs/heads/events:refs/remotes/origin/events' '+refs/heads/attempts:refs/remotes/origin/attempts'
+          python3 -B memory_measure.py

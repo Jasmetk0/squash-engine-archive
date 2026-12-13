@@ -165,7 +165,7 @@ def history(repo, stats, locate=None):
     return candidates
 
 
-def batches(repo, candidates, stats):
+def batches(repo, candidates, stats, *, documents=False):
     ids = sorted(candidates)
     if not ids:
         return
@@ -177,9 +177,9 @@ def batches(repo, candidates, stats):
         key, kind, amount = line.split()
         require(key == oid and kind == b"blob" and amount.isdigit())
         size = int(amount)
-        if size > LIMIT:
+        if size > (32 * 1024**2 if documents else LIMIT):
             stats["skipped_oversize"] += 1
-        elif size > remaining:
+        elif not documents and size > remaining:
             stats["skipped_budget"] += 1
         else:
             remaining -= size
@@ -192,10 +192,10 @@ def batches(repo, candidates, stats):
         yield batch
 
 
-def blobs(repo, candidates, stats):
-    for batch in batches(repo, candidates, stats):
+def blobs(repo, candidates, stats, *, documents=False):
+    for batch in batches(repo, candidates, stats, documents=documents):
         data = b"".join(oid + b"\n" for oid, size in batch)
-        raw = git(repo, "cat-file", "--batch", data=data, cap=9 * 1024**2)
+        raw = git(repo, "cat-file", "--batch", data=data, cap=(40 if documents else 9) * 1024**2)
         pos = 0
         for oid, size in batch:
             header = oid + b" blob " + str(size).encode() + b"\n"

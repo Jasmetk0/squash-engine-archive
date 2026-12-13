@@ -61,7 +61,7 @@ class Boundary(unittest.TestCase):
                 self.assertIn("group: archive-history", data)
                 self.assertIn("base-sha", data)
             else:
-                self.assertIn("dataset: [statistics, conversations, events]", data)
+                self.assertIn("dataset: [statistics, conversations, events, attempts]", data)
             blocks = re.findall(r"^        run: \|\n((?:          .*\n?)+)", data, re.M)
             self.assertGreaterEqual(len(blocks), 2)
             if os.name == "posix":

@@ -3,7 +3,7 @@
 Rozhraní v1 čte veřejné indexy v ověřené kopii **squash-engine-archive**. Nevyžaduje API token, model ani vektorovou databázi. Při prvním použití nebo po změně snímků aktualizuj místní reference v kořeni tohoto archivu. Příkaz nic nepublikuje.
 
 ~~~powershell
-git -c http.followRedirects=false fetch --no-tags https://github.com/Jasmetk0/squash-engine-archive.git "refs/heads/history:refs/remotes/origin/history" "refs/heads/statistics:refs/remotes/origin/statistics" "refs/heads/conversations:refs/remotes/origin/conversations" "refs/heads/events:refs/remotes/origin/events"
+git -c http.followRedirects=false fetch --no-tags https://github.com/Jasmetk0/squash-engine-archive.git "refs/heads/history:refs/remotes/origin/history" "refs/heads/statistics:refs/remotes/origin/statistics" "refs/heads/conversations:refs/remotes/origin/conversations" "refs/heads/events:refs/remotes/origin/events" "refs/heads/attempts:refs/remotes/origin/attempts"
 python -B project_memory.py packet --number 2169 --budget 4096 --limit 5
 ~~~
 
@@ -39,3 +39,14 @@ Volání `project_memory.py code --symbol score --limit 3` vyžaduje sestavený 
 ## Reprodukovatelné měření
 
 Spusť `python -B memory_measure.py` v kopii archivu s aktuálními čtyřmi referencemi. Pořadí scénářů je PR 2169, balíček pro PR 2169, den 5. října 2026, běh 23940300387, přepisy větví, operace save, zavřená nesloučená PR a pokrytí. `input_bytes` měří úplné TSV příslušných tabulek. `output_bytes` měří přenositelný JSON první stránky včetně LF. Pole `more` upozorňuje na pokračování. `load_us` zahrnuje místní Git, ověření dat a přípravu snímku, `query_us` výběr a serializaci. Jde o bajty, bez převodu na tokeny. Výběr výrazně omezuje objem předávaných dat. Místní proces stále načítá potřebné tabulky celé.
+
+## Předchozí pokusy Actions
+
+Pro jednotlivý běh slož výsledek ze dvou dotazů. Snímek runs obsahuje poslední pozorovaný pokus. Snímek attempts obsahuje dřívější pokusy a u každé položky okamžik vstupní dávky v UTC. Spojuj vždy dvojici id a run_attempt, stejné dvojice započítej jednou. Při různých časech snímků mohou existovat rozdíly.
+
+~~~powershell
+python -B project_memory.py runs --run 35592172371
+python -B project_memory.py attempts --run 35592172371
+~~~
+
+Příkaz `python -B attempt_index.py verify` anonymně načte oba veřejné indexy a ověří jejich integritu. Zkontroluj hodnotu missing. Nulová hodnota se vztahuje pouze ke známým číslům pokusů. Neprokazuje existenci logů.
