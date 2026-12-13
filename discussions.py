@@ -30,7 +30,7 @@ FIELDS = {"pr":"pullRequests", "issue":"issues", "thread":"reviewThreads",
           "inline":"comments", "comment":"comments", "review":"reviews", "edit":"userContentEdits"}
 NEST = {"pr":("edit","comment","review","thread"), "issue":("edit","comment"),
         "comment":("edit",), "thread":("inline",), "review":("edit",), "inline":("edit",)}
-SIZE = {"edit":5, "comment":6, "thread":3, "review":4, "inline":2}
+SIZE = {"edit":18, "comment":6, "thread":3, "review":4, "inline":2}
 STATES = {"pr":{"OPEN","CLOSED","MERGED"}, "issue":{"OPEN","CLOSED"},
           "review":{"APPROVED","CHANGES_REQUESTED","COMMENTED","DISMISSED"},
           "inline":{"SUBMITTED"}}
@@ -43,7 +43,7 @@ def connection(kind, top=False):
     if root:
         args = "first:$size,after:$after,orderBy:{field:CREATED_AT,direction:ASC}"
     elif top:
-        args = "first:50,after:$after"
+        args = "first:80,after:$after"
     else:
         args = "first:" + str(SIZE[kind])
     if kind == "edit":
@@ -127,7 +127,7 @@ class Projection:
         self.seen = set()
         self.visited = set()
         self.stats = dict(requests=0, bytes=0, gaps=0, stopped=0, denied=0,
-                          redacted=0, cost=0, remaining=-1, tails=0, unknown_edits=0)
+                          redacted=0, cost=0, remaining=-1, tails=0, unknown_edits=0,errors=0,invalid=0,unvisited=0,unreadable=0)
         for key in KINDS.values():
             self.stats[key] = self.stats[key+"_expected"] = 0
 
@@ -150,6 +150,7 @@ class Projection:
                 self.page(child, node[FIELDS[child]], (kind, ident, number, idx))
             except BAD:
                 self.stats["gaps"] += 1
+                self.stats["unreadable"] += 1
 
     def page(self, kind, obj, parent=None, prior=0, expected=None):
         total = integer(obj["totalCount"])
@@ -166,6 +167,7 @@ class Projection:
                 self.append(kind, node, *(parent[2:] if parent else (0,0)))
             except BAD:
                 self.stats["gaps"] += 1
+                self.stats["invalid"] += 1
         covered = prior + self.stats[name] - before
         info = obj["pageInfo"]
         require(type(info["hasNextPage"]) is bool)
@@ -205,7 +207,7 @@ def collect(token, output, store=None):
         graph.pending.append((root, None, None, 0, None, 40))
     start = time.monotonic()
     last = 0.0
-    while graph.pending and stats["requests"] < 200 and time.monotonic()-start < 900:
+    while graph.pending and stats["requests"] < 350 and time.monotonic()-start < 900:
         kind, parent, after, prior, expected, size = graph.pending.popleft()
         variables = dict(after=after, private=store is not None)
         if parent:
@@ -253,6 +255,7 @@ def collect(token, output, store=None):
         if store is not None:
             route = "conversations:" + kind + ":" + sha(encode(variables).encode())
             store.record(uri=route, family="conversation_pages", route=route, task=route, data=raw)
+        stats["errors"] += len(errors)
         stats["gaps"] += len(errors)
         try:
             graph.page(kind, data[FIELDS[kind]], parent, prior, expected)
@@ -260,6 +263,7 @@ def collect(token, output, store=None):
             stats["gaps"] += 1
         if 0 <= stats["remaining"] <= 25 and graph.pending:
             break
+    stats["unvisited"] = len(graph.pending)
     if graph.pending or stats["stopped"]:
         stats["stopped"] = 1
         stats["gaps"] += max(1, len(graph.pending))

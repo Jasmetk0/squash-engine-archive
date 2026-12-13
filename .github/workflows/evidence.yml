@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        dataset: [statistics, conversations]
+        dataset: [conversations]
     concurrency:
       group: evidence-${{ matrix.dataset }}
       cancel-in-progress: false

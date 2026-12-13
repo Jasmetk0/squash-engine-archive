@@ -12,6 +12,8 @@ import sys
 import tempfile
 
 import collector
+import conversation_store
+import time
 import dashboard
 import edits
 import ledger
@@ -92,7 +94,8 @@ def sync(root, token, requests, max_mib):
     with closing(ledger.Ledger(root)) as store:
         api=collector.Client(store,requests,token)
         edit_budget=min(30,api.limit//15) if token else 0
-        api.limit-=edit_budget
+        graph_budget=350 if token and requests>=500 and conversation_store.due(store) else 0
+        api.limit-=edit_budget+graph_budget
         cap=api.limit
         try:
             api.identify()
@@ -117,8 +120,16 @@ def sync(root, token, requests, max_mib):
                 result["edits"]=edits.collect(store,token,edit_budget)
             except (ValueError,TypeError,KeyError):
                 result["failures"].append("edit_history")
-        result.update(store.report(),requests=api.used+result.get("edits",{}).get("requests",0),
-                      response_bytes=api.received+result.get("edits",{}).get("response_bytes",0))
+        if (graph_budget and api.authorized and
+                (not api.hold.exists() or int(api.hold.read_bytes())<=time.time())):
+            try:
+                result["conversations"]=conversation_store.sweep(store,token)
+            except (ValueError,TypeError,KeyError):
+                result["failures"].append("conversations")
+        sweep=result.get("conversations",{})
+        result.update(store.report(),requests=api.used+result.get("edits",{}).get("requests",0)
+                      +sweep.get("requests",0),response_bytes=api.received
+                      +result.get("edits",{}).get("response_bytes",0)+sweep.get("bytes",0))
     # Anonymous Git capture never inherits the REST credential.
     try:
         result["git"]=vaultgit.capture(root)
