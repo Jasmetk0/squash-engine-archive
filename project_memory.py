@@ -26,6 +26,7 @@ TABLES = {
     "conversations": ("conversations", discussions.HEADER, "at"),
     "events": ("events", activity.HEADER, "at"),
     "runs": ("history", runindex.HEADER, "created_at"),
+    "attempts": ("attempts", runindex.HEADER+"\tobserved_at", "created_at"),
     "commits": ("history", "commit_sha parent_shas committer_unix", "committer_unix"),
     "expiry": ("history", "expires_at id size_in_bytes run_id", "expires_at"),
     "refs": ("history", "kind id sha", None),
@@ -186,9 +187,9 @@ def query(topic, *, number=None, sha=None, run=None, since=None, until=None, fie
     if number is not None:
         require(number > 0 and topic in ("packet", "timeline", "unmerged", "events", "conversations"))
     if run is not None:
-        require(run > 0 and topic in ("runs", "expiry"))
+        require(run > 0 and topic in ("runs", "attempts", "expiry"))
     if sha is not None:
-        require(SHA.fullmatch(sha) and topic in ("commits", "runs", "timeline", "events",
+        require(SHA.fullmatch(sha) and topic in ("commits", "runs", "attempts", "timeline", "events",
                                                  "benchmarks", "reports", "refs", "unmerged"))
     if since or until:
         require(topic not in ("coverage", "refs"))

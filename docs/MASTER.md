@@ -34,3 +34,10 @@ Dva odlišné výsledky dotazů ze dvou okamžiků uchovej jako dvě pozorován�
 ## Třetí etapa · originály a obnova
 
 [Pravidla obnovy](PRESERVATION.md) rozlišují záznam v indexu, dočasně ověřené bajty, soukromou trvalou kopii a obnovu z nezávislé zálohy. Změny referencí neodstraňují dřívější balíky. Rozhodnutí o zapnutí systému na Windows zůstává vlastníkovi. Veřejné běhy nikdy nepřistupují k soukromému úložišti.
+
+## Čtvrtá etapa · paměť projektu
+
+- První trvalá Git kopie má přednost. [Jednorázový postup ve Windows](../windows/GIT_ONLY.md) vyžaduje místní rozhodnutí vlastníka. Může přijít nezávisle na instalaci synchronizace. Balíky potřebují své předchůdce, manifesty a odděleně uložený poslední otisk.
+- Pátá veřejná větev attempts doplňuje předchozí pokusy ke známým běhům v history. Datový klíč je dvojice identifikátoru běhu a čísla pokusu. Ztracený přístup k logu, explicitní expirace, nepotvrzená mezera a smazání zůstávají různé stavy.
+- [Project Memory](MEMORY_API.md) čte veřejné indexy bez placených služeb. [Kód](GIT_INDEX.md), originální texty, místní názvy cest a úplné důkazy zůstávají v soukromé zóně. [Kontext měření](EXPERIMENTS4.md) se nevytváří z odhadu.
+- [Výsledky zkoušek a hranice tvrzení](COVERAGE.md) popisují konkrétní časy pozorování. Soukromá aktivace, zapnutí externího cíle i sloučení změn zůstávají rozhodnutím vlastníka.
