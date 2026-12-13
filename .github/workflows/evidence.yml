@@ -12,11 +12,11 @@ jobs:
   project:
     if: github.repository == 'Jasmetk0/squash-engine-archive' && (github.ref == 'refs/heads/buuk' || github.ref == 'refs/heads/archive/coverage-v2')
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:
-        dataset: [statistics]
+        dataset: [conversations]
     concurrency:
       group: evidence-${{ matrix.dataset }}
       cancel-in-progress: false
@@ -30,7 +30,15 @@ jobs:
       - name: Collect only typed public records
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: python3 evidence.py "$DATASET" "$RUNNER_TEMP/projection"
+        run: |
+          set -euo pipefail
+          git -c http.followRedirects=false fetch --depth=1 --no-tags https://github.com/Jasmetk0/squash-engine-archive.git refs/heads/conversations
+          test "$(git rev-parse FETCH_HEAD)" = 6f1dc391ceac108e86bd85901aeadcb0b024f011
+          mkdir "$RUNNER_TEMP/prior"
+          for name in conversations.tsv metrics.json; do
+            git show "FETCH_HEAD:$name" > "$RUNNER_TEMP/prior/$name"
+          done
+          python3 repair_discussions.py "$RUNNER_TEMP/prior" "$RUNNER_TEMP/projection"
       - name: Preserve the prior observation as the only parent
         shell: bash
         env:
@@ -41,7 +49,7 @@ jobs:
           sha256sum --strict -c SHA256SUMS
           git init -q -b "$DATASET" --template=
           case "$DATASET" in
-            statistics) git add -- daily.tsv benchmarks.tsv timeline.tsv reports.tsv ;;
+            statistics) git add -- daily.tsv benchmarks.tsv timeline.tsv ;;
             conversations) git add -- conversations.tsv ;;
             *) exit 1 ;;
           esac
@@ -58,7 +66,7 @@ jobs:
           remote=$(git ls-remote --heads "$url" "refs/heads/$DATASET")
           if [[ -n "$remote" ]]; then
             git fetch --no-tags --depth=1 "$url" "refs/heads/$DATASET"
-            git cat-file -e FETCH_HEAD:SHA256SUMS
+            test "$(git rev-parse FETCH_HEAD)" = 6f1dc391ceac108e86bd85901aeadcb0b024f011
             parent=(-p FETCH_HEAD)
           fi
           next=$(git -c user.name=github-actions[bot] -c user.email=41898282+github-actions[bot]@users.noreply.github.com commit-tree "$tree" "${parent[@]}" -m "Observe $DATASET for archive run $GITHUB_RUN_ID")

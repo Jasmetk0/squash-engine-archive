@@ -73,7 +73,12 @@ def query(kind, parent):
 
 
 def request(token, kind, parent, variables):
-    payload = encode(dict(query=query(kind, parent), variables=variables)).encode()
+    return send(token, query(kind,parent), variables)
+
+
+def send(token,selection,variables):
+    require(selection.startswith("query ") and "mutation" not in selection)
+    payload = encode(dict(query=selection, variables=variables)).encode()
     conn = http.client.HTTPSConnection("api.github.com", timeout=25)
     try:
         conn.request("POST", "/graphql", body=payload, headers={
@@ -235,7 +240,8 @@ def collect(token, output, store=None):
             rate = result["data"].get("rateLimit")
             if rate:
                 stats["cost"] += integer(rate["cost"])
-                stats["remaining"] = integer(rate["remaining"])
+                if stats["remaining"]<0:
+                    stats["remaining"] = integer(rate["remaining"])
             data = result["data"]["node" if parent else "repository"]
             if parent:
                 require(data["id"] == parent[1])
