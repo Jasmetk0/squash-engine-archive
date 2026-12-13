@@ -1,0 +1,49 @@
+name: Verify archive
+on:
+  push:
+    branches: [buuk]
+  pull_request:
+    branches: [buuk]
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.repository == 'Jasmetk0/squash-engine-archive'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2022]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - shell: bash
+        run: |
+          python --version
+          git --version
+          python -m unittest discover -s tests -v
+      - name: Validate Windows setup without activation
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: .\windows\Test-Setup.ps1
+      - name: Check temporary public metadata replay without exposing payloads
+        if: github.event_name == 'push' && runner.os == 'Linux'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python probe.py
+      - name: Replay a committed public snapshot without checking out its contents
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          url=https://github.com/Jasmetk0/squash-engine-archive.git
+          git -c http.followRedirects=false fetch --depth=2 --no-tags "$url" refs/heads/history
+          mkdir "$RUNNER_TEMP/receipt"
+          for name in SHA256SUMS refs.tsv runs.tsv timeline.tsv expiry.tsv commits.tsv census.json metrics.json index.html README.md; do
+            git show "FETCH_HEAD:$name" > "$RUNNER_TEMP/receipt/$name"
+          done
+          git show FETCH_HEAD^:runs.tsv > "$RUNNER_TEMP/previous.tsv"
+          hash=$(git show FETCH_HEAD^:SHA256SUMS | awk '$2=="runs.tsv" {print $1}')
+          test "$hash" = "$(sha256sum "$RUNNER_TEMP/previous.tsv" | cut -d' ' -f1)"
+          python audit_public.py "$RUNNER_TEMP/receipt" "$RUNNER_TEMP/previous.tsv"

@@ -1,0 +1,396 @@
+"""Private Git history for Squash Engine (Python 3.11+, current Git).
+
+Use a private disk outside all worktrees. On Windows, provision the root
+and restore parent with private inheritable NTFS ACLs before invocation.
+Never commit root/git or a restored mirror. Snapshots retain observed
+advertised refs and original Git objects.
+The SHA-256 chain detects corruption, not an attacker controlling all copies.
+Keep the latest digest independently with the off-host backup. Each new Git
+bundle can require its predecessors. Verify and restore never use a network.
+"""
+from __future__ import annotations
+
+import gzip
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import stat
+import subprocess
+import unicodedata
+from contextlib import contextmanager
+from datetime import datetime, timezone
+from tempfile import TemporaryDirectory
+
+URL = "https://github.com/Jasmetk0/squash-tour-beta.git"
+PIN = "refs/sea-objects/"
+LIVE = "refs/incoming/"
+FORMAT = "sea-git-1"
+
+
+class VaultError(RuntimeError):
+    """Sanitized failure. Never print raw Git output on a shared runner."""
+
+
+def _check(ok):
+    if not ok:
+        raise VaultError("Git history consistency check failed")
+
+
+def _git(repo, *args, data=b"", protocol="", timeout=1800):
+    # No inherited GIT_DIR, SSH, auth, proxy, global config or hook environment.
+    env = {
+        "PATH": os.environ["PATH"], "LC_ALL": "C", "HOME": str(repo),
+        "GIT_CONFIG_GLOBAL": str(repo / "disabled-global-config"),
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_ALLOW_PROTOCOL": protocol, "GIT_TERMINAL_PROMPT": "0",
+        "GIT_NO_REPLACE_OBJECTS": "1",
+    }
+    platform_flags = []
+    if os.name == "nt":
+        for key in ("SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT"):
+            if key in os.environ:
+                env[key] = os.environ[key]
+        env.update(TEMP=str(repo), TMP=str(repo))
+        platform_flags = ["-c", "core.longpaths=true", "-c", "http.sslBackend=schannel"]
+    try:
+        p = subprocess.run(
+            ["git", *platform_flags, "-c", "core.hooksPath=" + str(repo / "disabled-hooks"),
+             "-c", "credential.helper=", "-c", "http.sslVerify=true",
+             "-c", "http.followRedirects=false", "-c", "gc.auto=0",
+             "-c", "maintenance.auto=false", "-c", "fetch.fsckObjects=true",
+             "-c", "protocol.allow=never", *args],
+            cwd=repo, input=data, stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL, env=env, timeout=timeout,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        raise VaultError("Git could not finish") from None
+    if p.returncode:
+        raise VaultError(f"Git {args[0]} failed ({p.returncode})")
+    return p.stdout
+
+
+def _link(path):
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return False
+    return (stat.S_ISLNK(info.st_mode) or
+            bool(getattr(info, "st_file_attributes", 0) & 0x400))  # FILE_ATTRIBUTE_REPARSE_POINT
+
+
+def _private(path):
+    path = Path(path).absolute()
+    _check(not _link(path))
+    path = path.resolve()
+    _check(not any((p / ".git").exists() for p in (path, *path.parents)))
+    return path
+
+
+def _sync(directory):
+    if os.name == "nt":
+        # Windows has no equivalent Python directory fsync. File contents
+        # are flushed separately before the same-volume rename.
+        return
+    fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+@contextmanager
+def _windows_lock(path):
+    import msvcrt
+
+    lock = path / ".vault.lock"
+    _check(not _link(lock))
+    with lock.open("a+b") as handle:
+        handle.seek(0)
+        try:
+            # Win32 permits byte-range locks extending past EOF.
+            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+        except OSError:
+            raise VaultError("Git archive already in use") from None
+        try:
+            yield path
+        finally:
+            handle.seek(0)
+            msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+
+
+@contextmanager
+def _locked(root, *, create=False):
+    base = _private(root)
+    if os.name == "nt":
+        _check(base.is_dir())  # pre-provisioned NTFS ACL, inherited by children
+    path = _private(base / "git")
+    if create:
+        path.mkdir(mode=0o700, parents=True, exist_ok=True)
+    _check(path.is_dir())
+    if os.name == "nt":
+        with _windows_lock(path):
+            yield path
+        return
+
+    import fcntl
+
+    _check(path.stat().st_uid == os.getuid() and not path.stat().st_mode & 0o077)
+    fd = os.open(path, os.O_DIRECTORY | os.O_RDONLY | os.O_NOFOLLOW)
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise VaultError("Git archive already in use") from None
+        yield path
+    finally:
+        os.close(fd)
+
+
+def _windows_refs(refs):
+    # Reject aliases and file-vs-directory conflicts before Git writes loose
+    # refs. Exact comparison after fetch and restore guards further NTFS rules.
+    normalized = {unicodedata.normalize("NFC", k).casefold() for k in refs}
+    if len(normalized) != len(refs):
+        raise VaultError("Case-colliding Git refs require case-sensitive storage")
+    for key in normalized:
+        parts = key.split("/")
+        if any("/".join(parts[:i]) in normalized for i in range(1, len(parts))):
+            raise VaultError("Git ref path collision on case-insensitive storage")
+
+
+def _line_refs(output):
+    refs, head = {}, None
+    for line in output.splitlines():
+        if not line:
+            continue
+        value, name = line.split(b"\t", 1)
+        if name == b"HEAD":
+            if value.startswith(b"ref: "):
+                head = os.fsdecode(value[5:])
+            continue
+        if name.endswith(b"^{}"):  # peeled tag, its named ref is preserved
+            continue
+        key = os.fsdecode(name)
+        _check(key not in refs and key.startswith("refs/"))
+        _check(re.fullmatch(rb"[0-9a-f]{40}", value))
+        refs[key] = value.decode("ascii")
+    return refs, head
+
+
+def _advertised(repo):
+    refs, head = _line_refs(_git(repo, "ls-remote", "--symref", "--exit-code",
+                                 URL, protocol="https", timeout=180))
+    _check(head in refs and head.startswith("refs/heads/"))
+    _check(not any(k.startswith(PIN) or k == PIN[:-1] for k in refs))
+    if os.name == "nt":
+        _windows_refs(refs)
+    return refs, head
+
+
+def _fetch(repo):
+    # Explicit refs/* includes advertised PR heads, merge tips, tags and notes.
+    _git(repo, "fetch", "--quiet", "--atomic", "--no-tags",
+         "--no-recurse-submodules", "--no-write-fetch-head",
+         URL, "+refs/*:" + LIVE + "*", protocol="https")
+
+
+def _refs(repo, prefix="refs/"):
+    rows = _git(repo, "for-each-ref", "--format=%(objectname)%09%(refname)", prefix)
+    return _line_refs(rows)[0]
+
+
+def _install(repo, refs):
+    if refs:
+        commands = b"".join(
+            b"create " + os.fsencode(name) + b"\0" + oid.encode("ascii") + b"\0"
+            for name, oid in refs.items()
+        )
+        _git(repo, "update-ref", "--stdin", "-z", data=commands)
+
+
+def _sha(path):
+    _check(path.is_file() and not _link(path))
+    with path.open("rb") as file:
+        return hashlib.file_digest(file, "sha256").hexdigest()
+
+
+def _write(path, content):
+    with path.open("xb") as file:
+        file.write(content)
+        file.flush()
+        os.fsync(file.fileno())
+
+
+def _history(path):
+    # Only an atomic directory rename commits a snapshot. Ignore abandoned
+    # temporary directories after a power loss, never silently skip a record.
+    entries = []
+    previous = None
+    anchor = path / "TIP"
+    _check(not _link(anchor))
+    tip = anchor.read_text("ascii") if anchor.exists() else None
+    seen = False
+    for folder in sorted(path.iterdir()):
+        if folder == anchor or folder.name == ".vault.lock" or folder.name.startswith(".pending-"):
+            continue
+        _check(folder.is_dir() and not _link(folder))
+        index = len(entries) + 1
+        manifest = folder / "manifest.json.gz"
+        digest = _sha(manifest)
+        _check(folder.name == f"{index:012d}-{digest}")
+        record = json.loads(gzip.decompress(manifest.read_bytes()))
+        _check(record["format"] == FORMAT and record["source"] == URL
+               and record["previous"] == previous and record["sequence"] == index
+               and record["head"] in record["refs"])
+        bundle = folder / "objects.bundle"
+        if record["bundle"] is None:
+            _check(not bundle.exists() and not _link(bundle))
+        else:
+            _check(_sha(bundle) == record["bundle"])
+        entries.append((folder, record))
+        previous = digest
+        seen |= tip == folder.name
+    # Stale ancestor allowed if interrupted after rename but before TIP update.
+    _check(tip is None or seen)
+    return entries
+
+
+def _inventory(repo):
+    rows = _git(repo, "cat-file", "--batch-all-objects",
+                "--batch-check=%(objectname) %(objecttype)")
+    return dict(binary.decode("ascii").split(" ") for binary in rows.splitlines())
+
+
+def _metrics(objects):
+    return {"objects": len(objects),
+            "commits": sum(kind == "commit" for kind in objects.values())}
+
+
+def _replay(repo, entries, *, restore=False):
+    _git(repo, "init", "--bare", "--template=", "--initial-branch=buuk")
+    pins = set()
+    for folder, record in entries:
+        if record["bundle"] is not None:
+            bundle = str(folder / "objects.bundle")
+            _git(repo, "bundle", "verify", bundle)
+            _git(repo, "bundle", "unbundle", bundle)
+        added = set(record["refs"].values()) - pins
+        _install(repo, {PIN + oid: oid for oid in added})
+        pins.update(added)
+    if restore:
+        current = entries[-1][1]
+        if os.name == "nt":
+            _windows_refs(current["refs"])
+        _install(repo, current["refs"])
+        _git(repo, "symbolic-ref", "HEAD", current["head"])
+        expected = current["refs"] | {PIN + oid: oid for oid in pins}
+        _check(_refs(repo) == expected)
+    _git(repo, "fsck", "--full", "--strict", "--no-dangling")
+    inventory = _inventory(repo)
+    if entries and "counts" in entries[-1][1]:
+        _check(_metrics(inventory) == entries[-1][1]["counts"])
+    return inventory
+
+
+def _summary(entries):
+    _check(entries)
+    folder, latest = entries[-1]
+    refs = latest["refs"]
+    bundles = [base / "objects.bundle" for base, row in entries if row["bundle"]]
+    return {
+        "snapshot": folder.name.split("-", 1)[1], "snapshots": len(entries),
+        "refs": len(refs), "branches": sum(k.startswith("refs/heads/") for k in refs),
+        "tags": sum(k.startswith("refs/tags/") for k in refs),
+        "pull_refs": sum(k.startswith("refs/pull/") for k in refs),
+        "bundles": len(bundles), "bundle_bytes": sum(b.stat().st_size for b in bundles),
+        **latest["counts"],
+    }
+
+
+def _bundle(repo, path, refs, known, pins):
+    # A branch deletion, alias, or rewind can be recorded entirely as metadata.
+    positive = {LIVE + key[5:] for key, oid in refs.items() if oid not in known}
+    if not positive:
+        return None
+    negative = {"^" + PIN + oid for oid in pins if known[oid] == "commit"}
+    revisions = b"".join(os.fsencode(r) + b"\n" for r in sorted(positive | negative))
+    _git(repo, "bundle", "create", str(path), "--stdin", data=revisions)
+    with path.open("r+b") as stream:
+        os.fsync(stream.fileno())
+    return _sha(path)
+
+
+def capture(root: Path) -> dict:
+    """Refresh anonymous public refs. Never push, checkout, or execute source."""
+    with _locked(root, create=True) as path, TemporaryDirectory(
+            dir=path, prefix=".pending-") as work:
+        entries = _history(path)
+        repo = Path(work) / "fetch.git"
+        repo.mkdir()
+        refs, head = _advertised(repo)
+        if entries:
+            previous = entries[-1][1]
+            if (refs, head) == (previous["refs"], previous["head"]):
+                return _summary(entries)
+        known = _replay(repo, entries)
+        _fetch(repo)
+        fetched = {"refs/" + k[len(LIVE):]: v for k, v in _refs(repo, LIVE).items()}
+        if fetched != refs:
+            # One more read to allow a branch to advance during a long fetch.
+            refs, head = _advertised(repo)
+            _check(fetched == refs)
+        stage = Path(work) / "snapshot"
+        stage.mkdir(mode=0o700)
+        pins = set(_refs(repo, PIN).values())
+        record = {
+            "format": FORMAT, "source": URL, "sequence": len(entries) + 1,
+            "previous": _summary(entries)["snapshot"] if entries else None,
+            "observed_utc": datetime.now(timezone.utc).isoformat(),
+            "refs": refs, "head": head,
+            "bundle": _bundle(repo, stage / "objects.bundle", refs, known, pins),
+        }
+        # The candidate must work on its own with earlier sealed bundles.
+        trial = Path(work) / "trial.git"
+        trial.mkdir()
+        verified = _replay(trial, entries + [(stage, record)], restore=True)
+        record["counts"] = _metrics(verified)
+        manifest = stage / "manifest.json.gz"
+        raw = json.dumps(record, sort_keys=True, separators=(",", ":")).encode("ascii")
+        _write(manifest, gzip.compress(raw, mtime=0))
+        _sync(stage)
+        folder = path / f"{len(entries) + 1:012d}-{_sha(manifest)}"
+        stage.rename(folder)
+        _sync(path)
+        tip = Path(work) / "TIP"
+        _write(tip, folder.name.encode("ascii"))
+        tip.replace(path / "TIP")
+        _sync(path)
+        return _summary(entries + [(folder, record)])
+
+
+def verify(root: Path) -> dict:
+    """Check all checksums, replay independently, and run a full strict fsck."""
+    with _locked(root) as path, TemporaryDirectory(dir=path, prefix=".pending-") as work:
+        entries = _history(path)
+        _check(entries)
+        _replay(Path(work), entries, restore=True)
+        return _summary(entries)
+
+
+def restore(root: Path, destination: Path) -> dict:
+    """Rebuild the bare mirror, current refs, and every retained historical tip."""
+    destination = _private(destination)
+    with _locked(root) as path:
+        _check(not destination.is_relative_to(path) and not destination.exists())
+        entries = _history(path)
+        _check(entries)
+        with TemporaryDirectory(dir=destination.parent) as work:
+            repo = Path(work) / "mirror.git"
+            repo.mkdir(mode=0o700)
+            _replay(repo, entries, restore=True)
+            _check(not destination.exists() and not _link(destination))
+            repo.rename(destination)
+            _sync(destination.parent)
+        return _summary(entries)

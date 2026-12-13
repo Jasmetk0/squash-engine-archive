@@ -1,0 +1,73 @@
+name: Public history
+on:
+  schedule:
+    - cron: '17 */6 * * *'
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: archive-history
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.repository == 'Jasmetk0/squash-engine-archive' && github.ref == 'refs/heads/buuk'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - run: python3 -m unittest discover -s tests
+      - name: Load only the previous typed run index from this archive
+        run: |
+          set -euo pipefail
+          url=https://github.com/Jasmetk0/squash-engine-archive.git
+          remote=$(git -c http.followRedirects=false ls-remote --heads "$url" refs/heads/history)
+          if [[ -n "$remote" ]]; then
+            git -c http.followRedirects=false fetch --depth=1 --no-tags "$url" refs/heads/history
+            git show FETCH_HEAD:runs.tsv > "$RUNNER_TEMP/previous.tsv"
+            hash=$(git show FETCH_HEAD:SHA256SUMS | awk '$2=="runs.tsv" {print $1}')
+            test "$hash" = "$(sha256sum "$RUNNER_TEMP/previous.tsv" | cut -d' ' -f1)"
+            git rev-parse FETCH_HEAD > "$RUNNER_TEMP/base-sha"
+          fi
+      - name: Project only typed public records from the pinned public source
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          python3 public.py "$RUNNER_TEMP/projection"
+          if [[ -f "$RUNNER_TEMP/previous.tsv" ]]; then
+            python3 audit_public.py "$RUNNER_TEMP/projection" "$RUNNER_TEMP/previous.tsv"
+          else
+            python3 audit_public.py "$RUNNER_TEMP/projection"
+          fi
+      - name: Append the projection only to this archive's history branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/projection"
+          sha256sum --strict -c SHA256SUMS
+          test "$(find . -mindepth 1 | wc -l)" = 10
+          git init -q -b history --template=
+          git add -- runs.tsv refs.tsv expiry.tsv timeline.tsv commits.tsv census.json metrics.json index.html README.md SHA256SUMS
+          tree=$(git write-tree)
+          url=https://github.com/Jasmetk0/squash-engine-archive.git
+          auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
+          unset GH_TOKEN
+          echo "::add-mask::$auth"
+          export GIT_CONFIG_COUNT=2
+          export GIT_CONFIG_KEY_0="http.$url.extraheader" GIT_CONFIG_VALUE_0="Authorization: Basic $auth"
+          export GIT_CONFIG_KEY_1=http.followRedirects GIT_CONFIG_VALUE_1=false
+          parent=()
+          remote=$(git ls-remote --heads "$url" refs/heads/history)
+          if [[ -n "$remote" ]]; then
+            git fetch --no-tags --depth=1 "$url" refs/heads/history
+            test "$(git rev-parse FETCH_HEAD)" = "$(cat "$RUNNER_TEMP/base-sha")"
+            git cat-file -e FETCH_HEAD:SHA256SUMS
+            parent=(-p FETCH_HEAD)
+          else
+            test ! -f "$RUNNER_TEMP/base-sha"
+          fi
+          next=$(git -c user.name=github-actions[bot] -c user.email=41898282+github-actions[bot]@users.noreply.github.com commit-tree "$tree" "${parent[@]}" -m "Observe public history for archive run $GITHUB_RUN_ID")
+          git push "$url" "$next:refs/heads/history"
