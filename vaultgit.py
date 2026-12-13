@@ -371,6 +371,7 @@ def capture(root: Path, *, candidates=(), limit=32) -> dict:
     targets = list(dict.fromkeys(candidates))
     _check(0 <= limit <= 100 and all(re.fullmatch(r"[0-9a-f]{40}", oid)
                                    and oid != "0"*40 for oid in targets))
+    fingerprint = hashlib.sha256("".join(sorted(targets)).encode("ascii")).hexdigest()
     with _locked(root, create=True) as path, TemporaryDirectory(
             dir=path, prefix=".pending-") as work:
         entries = _history(path)
@@ -379,9 +380,13 @@ def capture(root: Path, *, candidates=(), limit=32) -> dict:
         refs, head = _advertised(repo)
         if entries:
             previous = entries[-1][1]
-            if ((refs, head) == (previous["refs"], previous["head"])
-                    and not targets):
-                return _summary(entries)
+            if (refs, head) == (previous["refs"], previous["head"]):
+                if not targets:
+                    return _summary(entries)
+                if (previous.get("target_digest") == fingerprint
+                        and not previous.get("unresolved")):
+                    return dict(_summary(entries), candidates=len(targets),
+                                recovered_now=0, missing=0, fetch_requests=0)
         known = _replay(repo, entries)
         _fetch(repo)
         fetched = {"refs/" + k[len(LIVE):]: v for k, v in _refs(repo, LIVE).items()}
@@ -392,7 +397,9 @@ def capture(root: Path, *, candidates=(), limit=32) -> dict:
         recovered, missing, requests = _recover(repo, targets, limit)
         coverage = dict(candidates=len(targets), recovered_now=len(recovered),
                         missing=len(missing), fetch_requests=requests) if targets else {}
-        if entries and not recovered and (refs, head) == (previous["refs"], previous["head"]):
+        if (entries and not recovered and previous.get("target_digest") == fingerprint
+                and previous.get("unresolved") == missing
+                and (refs, head) == (previous["refs"], previous["head"])):
             return dict(_summary(entries), **coverage)
         # Keep synthetic roots out of the original ref inventory. Replay pins
         # them independently so incidental dangling objects cannot be pruned.
@@ -408,6 +415,7 @@ def capture(root: Path, *, candidates=(), limit=32) -> dict:
             "observed_utc": datetime.now(timezone.utc).isoformat(),
             "refs": refs, "head": head,
             "bundle": _bundle(repo, stage / "objects.bundle", refs | historical, known, pins),
+            "target_digest": fingerprint,
             "recovered": recovered, "unresolved": missing,
         }
         # The candidate must work on its own with earlier sealed bundles.

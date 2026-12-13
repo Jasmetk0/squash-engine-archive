@@ -436,3 +436,28 @@ dc466d846b10e9835a65bac208f63d468abeae0c
 6c25b8b53279f75753b8b87efe826b9e59451675
 79ef97c76053802d26b40d47947f39cd785b2e17
 2047d7b91530b10b4ef10f92072ae915ba5bf60c""".split()
+
+
+def candidates(db):
+    """Include past versions of public reference, review, PR and run records."""
+    import re
+    rows = db.execute("""
+        SELECT json_extract(doc,'$.before'), json_extract(doc,'$.after'),
+               json_extract(doc,'$.head.sha'), json_extract(doc,'$.base.sha'),
+               json_extract(doc,'$.head_sha'), json_extract(doc,'$.merge_commit_sha'),
+               json_extract(doc,'$.commit_id'), json_extract(doc,'$.original_commit_id'),
+               json_extract(doc,'$.commit.sha'), json_extract(doc,'$.payload.before'),
+               json_extract(doc,'$.payload.head'), json_extract(doc,'$.workflow_run.head_sha'),
+               CASE WHEN family IN ('pull_commits','commits') THEN json_extract(doc,'$.sha') END
+          FROM version
+         WHERE family IN ('activity','pulls','pull_details','runs','attempts','reviews',
+                          'review_comments','timeline','issue_events','events','branches',
+                          'tags','commits','pull_commits','artifacts','commit_comments')
+         ORDER BY id DESC
+    """)
+    result = dict.fromkeys(OLDER + LATER)
+    for row in rows:
+        for oid in row:
+            if isinstance(oid, str) and re.fullmatch("[0-9a-f]{40}", oid) and oid != "0"*40:
+                result[oid] = None
+    return list(result)

@@ -8,6 +8,8 @@ import unittest
 from unittest.mock import patch
 
 import vaultgit as git
+import history_targets
+import git_trace
 
 
 class GitVaultTests(unittest.TestCase):
@@ -49,6 +51,79 @@ class GitVaultTests(unittest.TestCase):
 
     def update(self, name, oid):
         self.run_git("update-ref", name, oid)
+
+    def test_detached_history_and_query_after_offline_recovery(self):
+        # No advertised branch contains either orphan.
+        git.capture(self.root)
+        old = self.commit("def speed():\n    return 17\n", self.one)
+        tip = self.commit("def speed():\n    return 42\n", old)
+        recovered = git.capture(self.root, candidates=[tip, old, self.one, old])
+        self.assertEqual((recovered["candidates"], recovered["recovered_now"],
+                          recovered["missing"], recovered["fetch_requests"]), (3, 2, 0, 1))
+        self.assertEqual(recovered["refs"], 1)
+        with patch.object(git, "_fetch", side_effect=AssertionError):
+            again = git.capture(self.root, candidates=[old, tip, self.one])
+        self.assertEqual(again["fetch_requests"], 0)
+        self.assertEqual(again["snapshot"], recovered["snapshot"])
+        self.origin.rename(self.root.parent / "offline")
+        git.restore(self.root, self.destination)
+        self.assertEqual(git._refs(self.destination)[git.PIN + tip], tip)
+        self.assertEqual(git._git(self.destination, "cat-file", "blob", old + ":file"),
+                         b"def speed():\n    return 17\n")
+        results = git_trace.trace(self.destination, "file", function="speed")
+        self.assertIn(old, [entry[0] for entry in results["commits"]])
+        view = git_trace.trace(self.destination, "file", revision=tip, lines="2,2")
+        self.assertEqual(view["lines"], ["    return 42"])
+        self.assertEqual(view["commits"][0][0], tip)
+        self.assertEqual(len(git_trace.trace(self.destination, "file", limit=1)["commits"]), 1)
+        for args in ({"function": "a*"}, {"revision": "--all"}, {"lines": "1,999"}):
+            with self.assertRaises(git.VaultError):
+                git_trace.trace(self.destination, "file", **args)
+        with self.assertRaises(git.VaultError):
+            git_trace.trace(self.destination, "../file")
+
+    def test_link_evidence_to_exact_blob_and_revision(self):
+        doc = b"# DECIDED\n| Operation | Wall (s) |\n| --- | --- |\n| save | 4.2 |\n"
+        oid = self.run_git("hash-object", "-w", "--stdin", data=doc)
+        name = "ARCHITECTURE_BENCHMARK.md"
+        tree = self.run_git("mktree", data=f"100644 blob {oid}\t{name}\n".encode())
+        commit = self.run_git("commit-tree", tree, "-m", "proof")
+        proof = git_trace.trace(self.origin, name, revision=commit, evidence=True)["evidence"]
+        self.assertEqual(proof["blob"], oid)
+        self.assertEqual(proof["markers"], [[1, "DECIDED"]])
+        self.assertIn("architecture", proof["path_hints"])
+        self.assertEqual(proof["measures"][0][:3], [4, 1, "save"])
+        with self.assertRaises(git.VaultError):
+            git_trace.trace(self.origin, name, evidence=True)
+
+    def test_unknown_object_isolated_and_retry_bounded(self):
+        old = self.commit("discarded", self.one)
+        missing = "a" * 40
+        result = git.capture(self.root, candidates=[missing, old], limit=3)
+        self.assertEqual((result["missing"], result["recovered_now"]), (1, 1))
+        self.assertLessEqual(result["fetch_requests"], 3)
+        retry = git.capture(self.root, candidates=[missing, old], limit=0)
+        self.assertEqual(retry["missing"], 1)
+        self.assertEqual(retry["snapshot"], result["snapshot"])
+        self.assertEqual(git.verify(self.root)["commits"], 2)
+        with self.assertRaises(git.VaultError):
+            git.capture(self.root, candidates=["--upload-pack"])
+
+    def test_known_priorities_plus_observed_versions(self):
+        import sqlite3
+        from contextlib import closing
+        with closing(sqlite3.connect(":memory:")) as db:
+            db.execute("create table version(id integer primary key, family text, doc text)")
+            db.executemany("insert into version(family,doc) values(?,?)", [
+                ("activity", json.dumps({"before": self.one, "after": "0"*40})),
+                ("runs", json.dumps({"head_sha": "a"*40})),
+                ("files", json.dumps({"sha": "b"*40})),
+                ("events", json.dumps({"payload": {"head":"--flags"}}))])
+            targets = history_targets.candidates(db)
+        self.assertEqual((len(history_targets.TIPS), len(history_targets.OLDER),
+                          len(history_targets.LATER), len(targets)), (23, 382, 50, 434))
+        self.assertEqual(targets[:23], history_targets.TIPS)
+        self.assertEqual(set(targets[-2:]), {self.one, "a"*40})
 
     def test_roundtrip_pr_tag_rewrite_deletion_and_rewind(self):
         old = self.commit("unmerged", self.one)
