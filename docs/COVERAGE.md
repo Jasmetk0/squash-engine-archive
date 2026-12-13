@@ -2,6 +2,33 @@
 
 Měření z 13. prosince 2026 jsou výchozí kontrolní body. Aktuální hodnoty jsou ve [snímcích](https://github.com/Jasmetk0/squash-engine-archive/tree/history). U konkrétního commitu čti vždy společně metrics.json, census.json a SHA256SUMS. Lokální archiv na počítači vlastníka není aktivován. Ve sloupci originálů je proto nula, i pokud se při testu podařilo obsah obnovit.
 
+## Etapa 2 · ověřené průchody 13. prosince 2026
+
+Rozlišujeme indexované identity, obnovené dočasné kopie a trvale uchované originály. Veřejné větve obsahují bezpečně omezené projekce. Na počítači vlastníka nebylo nic aktivováno, počet potvrzených soukromých originálů je 0 a objem 0 B. Konkrétní časy jsou v UTC. U každé položky platí její vlastní snímek.
+
+| Oblast | Doložený výsledek | Co chybí nebo jak číst výsledek |
+| --- | --- | --- |
+| [Actions](https://github.com/Jasmetk0/squash-engine-archive/tree/49c0954d7801f53fa2b9f410601c28a0d39c3c23) | K 21:06:01 evidováno 36 481 různých ID, API při posledním čtení hlásilo 36 481. Zachováno 9 231 starších ID, přibylo 27 250. | Počet během průchodu vzrostl z 36 439. Shoda k času měření nezahrnuje dříve odstraněné běhy ani pozdější přírůstky. 30 záznamů změnilo verzi, u 10 se změnil stav. |
+| Výsledky posledního pozorovaného pokusu | 20 087 úspěšných, 1 823 s chybou, 5 808 zrušených, 8 746 přeskočených, 11 běžících a 6 ve frontě | Samostatná historie všech jednotlivých pokusů, jobů, kroků, logů a binárních artefaktů není součástí tohoto indexu. |
+| [Denní historie](https://github.com/Jasmetk0/squash-engine-archive/tree/7d25bea5fb3480d17a6221bc762a29066fbd54a4) | 260 dní bez mezery od 29. 3. do 13. 12., 168 dní s commity. 20 702 commitů napříč větvemi, z toho 14 585 dosažitelných z buuk. 150 512 objektů při dočasné Git obnově. | Větev buuk na e8fb488, poslední den je otevřený. Commity počítáme podle data committera, nikoli podle data merge. |
+| Změny souborů a řádků | 87 000 výskytů cest, 68 binárních. V souborech kódu +1 461 576 / −540 950 řádků, na buuk +1 197 309 / −513 406. | Z objemu změn je vynecháno 2 163 merge commitů. Všechen text včetně dat a dokumentace představuje +19 865 737 / −9 397 473. Podrobnosti viz metodika. |
+| [Konverzace](https://github.com/Jasmetk0/squash-engine-archive/tree/6fb004e98c30e91f8ae0aedd8077d179c24b97c0) | 2 153 PR a 23 Issues. Všech 2 176 čísel a stavů souhlasí s časovou osou. 1 804 sloučených PR, 144 uzavřených bez sloučení, 205 otevřených. | Bez zveřejnění textů, jmen nebo přihlašovacích údajů. Na nových a změněných kořenech se znovu načetl celý podstrom. |
+| Diskuse a schválení | 258 komentářů, 463 recenzí včetně 229 schválení a 234 vyjádření. 784 vláken, 44 vyřešených a 740 nevyřešených. 784 komentářů u řádků. | [Předchozí snímek](https://github.com/Jasmetk0/squash-engine-archive/tree/5c3bbc2b6220dd4161b1981223e035db66cb6cff) zachoval 828 vláken a 828 komentářů. U PR 2169 se dostupnost změnila ze 76 na 32 vláken. Samostatné čtení potvrdilo 32. Příčina není prokázána. |
+| Historie úprav | 3 172 viditelných záznamů historie úprav. Součet počtů na sledovaných uzlech souhlasí s počtem řádků. | Záznam změny nemusí umožnit obnovu textu. Může zahrnovat vznik obsahu. Redigované, skryté a dříve odstraněné verze nelze považovat za uložené. |
+| [Benchmarky](https://github.com/Jasmetk0/squash-engine-archive/blob/7d25bea5fb3480d17a6221bc762a29066fbd54a4/benchmarks.tsv) | Prověřeno 643 ze 643 rozpoznaných kandidátních blobů, 16 460 911 B. 4 396 měření má jednoznačnou vazbu na 87 verzí reportů včetně 14 Markdown tabulek či dokumentů. | 556 kandidátů bez průkazně přečtené hodnoty, 6 nevalidních záznamů. U 2 072 měření neznáme přesnou operaci. Nejde o počet samostatných experimentů. |
+| Vývoj oblastí | Dokumentace v 7 416 commitech, architektonické dokumenty ve 130, data ve 3 268, testy v 7 326, workflow v 1 014 a benchmarkové podklady v 503. | Skupiny podle cest se překrývají. Zde se počítá změna proti prvnímu rodiči včetně merge. Tyto počty nedokládají schválení rozhodnutí. |
+| [Události](https://github.com/Jasmetk0/squash-engine-archive/blob/events/metrics.json) | [První průchod](https://github.com/Jasmetk0/squash-engine-archive/tree/91fd53c1cc88a438ae50d4a1542197797070b604) zachytil 5 600 událostí Issues a PR a 167 záznamů krátkodobého feedu. | Rozhraní aktivity větví použilo jiný název pole času. Prvních 20 000 odmítnutých řádků se do pokrytí nepočítá. Opravený průchod rozpoznává timestamp i původní pushed_at. Průběžné počty podle kategorií, pokračování a mezery poskytuje samostatná [živá matice událostí](https://github.com/Jasmetk0/squash-engine-archive/tree/events). |
+| Záchrana před expirací | Přímým čtením 43 známých běhů před 21:00 UTC bylo potvrzeno všech 156 určených položek se SHA-256 a celkem 3 983 009 797 B v okně následujících 24 hodin. | První dávka 18 souborů / 474 512 B má [návod a offline kontrolu](../windows/URGENT.md). Originály zůstávají nepotvrzené. |
+
+**Rozpor z první etapy je lokalizovaný.** Součet čítačů komentářů v seznamu Issues byl 255. GraphQL a samostatný REST seznam uvádějí 258. U PR 1656, 1659 a 1665 byl čítač nulový, přesto přímé čtení každého z nich vrátilo jeden komentář s odpovídajícím ID i časem. Archiv zachovává obě pozorování.
+
+### Důkazy a spotřeba
+
+- [Úplný průchod Actions](https://github.com/Jasmetk0/squash-engine-archive/actions/runs/49162508102) přečetl 368 stránek, provedl 370 požadavků a přijal 467 915 972 B. Snímek ve větvi history má 7 793 806 B.
+- [Denní statistiky a benchmarky](https://github.com/Jasmetk0/squash-engine-archive/actions/runs/49164651296) zaznamenaly 69 požadavků a 57 621 654 B mimo Git. Výstup ve větvi statistics má 1 016 173 B.
+- [Doplnění dlouhých vláken](https://github.com/Jasmetk0/squash-engine-archive/actions/runs/49164033070) obnovilo 34 podstromů z prvního částečného sběru. [Kontrola populace](https://github.com/Jasmetk0/squash-engine-archive/actions/runs/49164454688) poté přečetla všechny kořeny a znovu získala šest podstromů. Snímek ve větvi conversations má 402 235 B.
+- [Metodika, provoz a krátké dotazy](ARCHIVE_PHASE_2.md). Součty zahrnují soubory aktuálního snímku s kontrolními součty, nikoli fyzickou velikost sbaleného repozitáře. Starší měření níže zůstávají historickým dokladem.
+
 ## Druhý veřejný snímek a ověření návaznosti
 
 [Snímek 3330884](https://github.com/Jasmetk0/squash-engine-archive/tree/3330884c0f3e7c89e8f6e33f6569920f53f2cd20) přímo navazuje na první commit. [Druhý běh](https://github.com/Jasmetk0/squash-engine-archive/actions/runs/49157350365) proběhl 13. 12. 2026 od 20:06:46 do 20:10:05 UTC. Veřejný výstup má 4 382 428 B včetně kontrolního souboru. Po uložení sedělo 9 z 9 SHA-256. Klient inventury a časové osy zaznamenal 222 požadavků a 125 685 394 B odpovědí mimo přenos Git.

@@ -24,3 +24,9 @@ Publikovat lze po kontrole testů a integrity. Při zásahu do citlivých údaj�
 Žádná AI v pravidelném provozu, žádný placený runner, LFS přenos, placený cloud ani zvyšování rozpočtu. Standardní veřejné GitHub Actions jen v archivu. Žádné self-hosted runnery připojené k soukromé kopii. Nespouštět cizí workflow, kód ze zdroje ani obsah artefaktů. Při chybě zastavit nebezpečnou část, zachovat dosavadní snímky a uvést mezeru. Úplnost se hodnotí per kategorie a časové okno. První snímek neprokazuje existenci všech starších dat.
 
 Viz [architektura](ARCHITECTURE.md), [pokrytí](COVERAGE.md), [plán](ROADMAP.md), [provoz](OPERATIONS.md) a [ověření zdrojů](RESEARCH.md).
+
+## Druhá etapa · pokrytí historie
+
+Vedle hlavní větve history udržujeme samostatné veřejné řady statistics, conversations a events. Význam metrik, vazby na předchozí verze, omezení původních čítačů a obnovu shrnují [pravidla druhé etapy](ARCHIVE_PHASE_2.md). Plánované zápisy jsou omezené na veřejný archiv a schválenou výchozí větev kódu. Změny na zdroji nesmějí být podmínkou provozu.
+
+Dva odlišné výsledky dotazů ze dvou okamžiků uchovej jako dvě pozorování. Úbytek komentářů neoznačuj automaticky jako prokázané smazání. U každého nového zdroje dokládej počet skutečně identifikovaných záznamů, doložitelnou horní nebo dolní mez, prokazatelné výpadky a rozsah dostupných původních dat.

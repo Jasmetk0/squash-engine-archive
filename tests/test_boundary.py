@@ -27,3 +27,17 @@ class Boundary(unittest.TestCase):
             self.assertNotIn(forbidden,workflow)
         urls=[line.strip() for line in workflow.splitlines() if line.strip().startswith("url=")]
         self.assertEqual(urls,["url=https://github.com/Jasmetk0/squash-engine-archive.git"]*2)
+
+    def test_scheduled_writers_never_run_pr_code(self):
+        for name in ("reconcile","history","evidence"):
+            workflow=Path(f".github/workflows/{name}.yml").read_text()
+            self.assertIn("github.ref == 'refs/heads/buuk'",workflow)
+            self.assertIn("github.event.repository.private == false",workflow)
+            self.assertIn("github.repository == 'Jasmetk0/squash-engine-archive'",workflow)
+            self.assertIn("persist-credentials: false",workflow)
+            for pattern in ("pull_request","  push:","squash-tour-beta","upload-artifact","self-hosted",
+                            "secrets.","--force","SEA_TOKEN"):
+                self.assertNotIn(pattern,workflow)
+            for line in workflow.splitlines():
+                if "https://" in line:
+                    self.assertIn("https://github.com/Jasmetk0/squash-engine-archive.git",line)

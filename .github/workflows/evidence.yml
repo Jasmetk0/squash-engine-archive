@@ -1,8 +1,5 @@
 name: Historical evidence
 on:
-  push:
-    branches: [archive/coverage-v2]
-    paths: ['activity.py','evidence.py','discussions.py','benchmark_index.py','daily.py','.github/workflows/evidence.yml']
   schedule:
     - cron: '49 3 * * *'
   workflow_dispatch:
@@ -10,13 +7,14 @@ permissions:
   contents: write
 jobs:
   project:
-    if: github.repository == 'Jasmetk0/squash-engine-archive' && (github.ref == 'refs/heads/buuk' || github.ref == 'refs/heads/archive/coverage-v2')
+    if: github.repository == 'Jasmetk0/squash-engine-archive' && github.ref == 'refs/heads/buuk' && github.event.repository.private == false
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     strategy:
       fail-fast: false
+      max-parallel: 1
       matrix:
-        dataset: [events]
+        dataset: [statistics, conversations, events]
     concurrency:
       group: evidence-${{ matrix.dataset }}
       cancel-in-progress: false
@@ -30,7 +28,9 @@ jobs:
       - name: Collect only typed public records
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: python3 evidence.py "$DATASET" "$RUNNER_TEMP/projection"
+        run: |
+          python3 evidence.py "$DATASET" "$RUNNER_TEMP/projection"
+          python3 verify_evidence.py "$RUNNER_TEMP/projection" "$DATASET"
       - name: Preserve the prior observation as the only parent
         shell: bash
         env:

@@ -1,8 +1,8 @@
 name: Reconcile Actions history
 on:
-  push:
-    branches: [archive/coverage-v2]
-    paths: ['full_runs.py', '.github/workflows/reconcile.yml']
+  schedule:
+    - cron: '23 2 * * 1'
+  workflow_dispatch:
 permissions:
   contents: write
 concurrency:
@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   publish:
-    if: github.repository == 'Jasmetk0/squash-engine-archive' && github.ref == 'refs/heads/archive/coverage-v2'
+    if: github.repository == 'Jasmetk0/squash-engine-archive' && github.ref == 'refs/heads/buuk' && github.event.repository.private == false
     runs-on: ubuntu-24.04
     timeout-minutes: 65
     steps:
