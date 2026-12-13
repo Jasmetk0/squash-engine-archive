@@ -20,6 +20,7 @@ CREATE TABLE IF NOT EXISTS version(id INTEGER PRIMARY KEY, family TEXT, ident TE
 CREATE TABLE IF NOT EXISTS current(family TEXT, ident TEXT, version INTEGER, PRIMARY KEY(family,ident));
 CREATE TABLE IF NOT EXISTS observation(n INTEGER, pos INTEGER, version INTEGER, PRIMARY KEY(n,pos));
 CREATE TABLE IF NOT EXISTS queue(route TEXT PRIMARY KEY, family TEXT, subkey TEXT, due INTEGER, last INTEGER);
+CREATE INDEX IF NOT EXISTS job_age ON queue(last,due);
 CREATE INDEX IF NOT EXISTS due_order ON queue(due, last);
 CREATE VIRTUAL TABLE IF NOT EXISTS search USING fts5(body, tokenize='unicode61 remove_diacritics 2');
 """
@@ -246,8 +247,9 @@ class Ledger:
                 db.execute("INSERT OR REPLACE INTO gap VALUES(?,?,?)", (uri,e["status"],seen))
             if e["task"].startswith("work:"):
                 now = int(dt.datetime.fromisoformat(seen).timestamp())
+                db.execute("INSERT OR IGNORE INTO queue VALUES(?,?,?,0,0)",(e["route"],e["family"],e["key"]))
                 delay = (21600 if not e["raw"] else (0 if e["next"] else
-                         (86400 if e["family"] in ("runs","jobs","checks","statuses") else 604800)))
+                         (86400 if e["family"] in ("runs","jobs","checks","statuses","artifacts","activity","events","issues","pulls","comments","issue_events","review_comments","commits") else 604800)))
                 db.execute("UPDATE queue SET due=?, last=? WHERE route=?",
                            (now+delay if delay else 0,n,e["route"]))
         self.seq, self.tip = n, digest

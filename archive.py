@@ -1,0 +1,226 @@
+"""Squash archive private CLI. Never publish output from this module."""
+import argparse
+from contextlib import contextmanager, closing
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+
+import collector
+import dashboard
+import ledger
+import rescue
+import vaultgit
+
+
+def secure(directory):
+    p=Path(directory).absolute()
+    for part in (p,*p.parents):
+        ledger.require(not rescue._linked(part) and not (part/".git").exists()
+                       and not ((part/"objects").exists() and (part/"HEAD").exists()))
+    p=p.resolve(strict=True)
+    ledger.require(p.is_dir())
+    if os.name=="nt":
+        common=Path(__file__).with_name("Common.ps1")
+        if not common.is_file():
+            common=Path(__file__).parent/"windows"/"Common.ps1"
+        command=r"""
+$ErrorActionPreference='Stop'
+. $env:SEA_COMMON
+$p=$env:SEA_TARGET
+Assert-ArchiveTree $p
+$mount=[IO.Path]::GetPathRoot($p)
+$drive=[IO.DriveInfo]::new($mount)
+$shell=New-Object -ComObject Shell.Application
+$state=$shell.NameSpace(17).ParseName($mount).ExtendedProperty('System.Volume.BitLockerProtection')
+Assert-ArchiveVolume $drive.DriveType $drive.DriveFormat $state
+"""
+        exe=Path(os.environ["SystemRoot"])/"System32/WindowsPowerShell/v1.0/powershell.exe"
+        subprocess.run([str(exe),"-NoProfile","-NonInteractive","-ExecutionPolicy","RemoteSigned",
+                        "-Command",command],check=True,capture_output=True,timeout=300,
+                       env={**os.environ,"SEA_TARGET":str(p),"SEA_COMMON":str(common.resolve())})
+    else:
+        ledger.require(p.stat().st_uid==os.getuid() and not p.stat().st_mode & 0o077)
+        for folder,dirs,files in os.walk(p):
+            for name in dirs+files:
+                item=Path(folder)/name
+                ledger.require(not rescue._linked(item) and item.stat().st_uid==os.getuid()
+                               and not item.stat().st_mode&0o077)
+    return p
+
+
+@contextmanager
+def lock(root):
+    if os.name=="nt":
+        with vaultgit._windows_lock(root):
+            yield
+    else:
+        import fcntl
+        with (root/".vault.lock").open("a+b") as f:
+            fcntl.flock(f,fcntl.LOCK_EX|fcntl.LOCK_NB)
+            yield
+
+
+def sync(root, token, requests, max_mib):
+    ledger.require(1<=requests<=4000 and 0<=max_mib<=65536)
+    ledger.require(shutil.disk_usage(root).free>(max_mib+2048)*1024**2)
+    result={"paused":False,"failures":[]}
+    with closing(ledger.Ledger(root)) as store:
+        api=collector.Client(store,requests,token)
+        cap=api.limit
+        try:
+            api.identify()
+            api.refresh()
+            if token and max_mib:
+                api.limit=max(api.used,cap*2//3)
+                try:
+                    result["rescue"]=rescue.run(root,api,max_mib*1024**2)
+                except collector.Budget:
+                    result["paused"]=True
+                except RuntimeError:
+                    result["failures"].append("binary")
+                finally:
+                    api.limit=cap
+            api.work()
+        except collector.Budget:
+            result["paused"]=True
+        except (ValueError,TypeError,KeyError):
+            result["failures"].append("metadata")
+        result.update(store.report(),requests=api.used,response_bytes=api.received)
+    # Anonymous Git capture never inherits the REST credential.
+    try:
+        result["git"]=vaultgit.capture(root)
+    except vaultgit.VaultError:
+        result["failures"].append("git")
+    if "rescue" not in result and (root/"rescue"/"HEAD").exists():
+        result["rescue"]=rescue._Store(root).summary()
+    result["finished"]=ledger.utc()
+    ledger.atomic(root/"latest.json",ledger.encode(result).encode())
+    dashboard.render(result,root/"dashboard.html")
+    return result
+
+
+def verify(root, replace=False):
+    data={}
+    if (root/"metadata").is_dir():
+        data.update(ledger.rebuild(root,replace))
+    if (root/"git").is_dir():
+        data["git"]=vaultgit.verify(root)
+    if (root/"rescue").is_dir():
+        data["rescue"]=rescue.verify(root)
+    ledger.require(bool(data))
+    return data
+
+
+def checksum(p):
+    with p.open("rb") as stream:
+        return hashlib.file_digest(stream,"sha256").hexdigest()
+
+
+def inventory(root):
+    entries={}
+    for name in ("metadata","git","rescue"):
+        for p in (root/name).rglob("*"):
+            ledger.require(not rescue._linked(p))
+            if p.is_dir():
+                continue
+            ledger.require(stat.S_ISREG(p.stat().st_mode))
+            rel=p.relative_to(root)
+            if (p.name in (".vault.lock","retry-after","replay.tmp") or
+                    p.name.startswith("index.sqlite") or any(t.startswith(".pending-") for t in rel.parts)):
+                continue
+            entries[rel.as_posix()]=checksum(p)
+    return entries
+
+
+def duplicate(root,destination,restore=False):
+    """Cold copy to a new directory inside a pre-secured, encrypted parent."""
+    destination=Path(destination).absolute()
+    parent=secure(destination.parent)
+    target=parent/destination.name
+    ledger.require(not target.is_relative_to(root) and not os.path.lexists(target))
+    entries=inventory(root)
+    ledger.require(bool(entries))
+    if restore:
+        ledger.require(json.loads((root/"CHECKSUMS.json").read_bytes())==entries)
+    else:
+        verify(root)
+    with tempfile.TemporaryDirectory(dir=parent) as tmp:
+        stage=Path(tmp)/"copy"
+        stage.mkdir(mode=0o700)
+        for rel in entries:
+            dst=stage/rel
+            dst.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
+            with (root/rel).open("rb") as src, dst.open("xb") as out:
+                shutil.copyfileobj(src,out,1024*1024)
+                out.flush()
+                os.fsync(out.fileno())
+        ledger.require(inventory(stage)==entries)
+        result=verify(stage,True)
+        if not restore:
+            ledger.atomic(stage/"CHECKSUMS.json",ledger.encode(entries).encode())
+        if os.name=="nt":
+            # Use explicit ACLs even after a same-volume directory rename.
+            common=Path(__file__).with_name("Common.ps1")
+            if not common.exists():
+                common=Path(__file__).parent/"windows"/"Common.ps1"
+            exe=Path(os.environ["SystemRoot"])/"System32/WindowsPowerShell/v1.0/powershell.exe"
+            subprocess.run([str(exe),"-NoProfile","-NonInteractive","-ExecutionPolicy","RemoteSigned",
+                "-Command","$ErrorActionPreference='Stop'; . $env:SEA_COMMON; "
+                "[IO.Directory]::SetAccessControl($env:SEA_TARGET,(New-ArchiveAcl))"],
+                env={**os.environ,"SEA_TARGET":str(stage),"SEA_COMMON":str(common.resolve())},
+                check=True,capture_output=True)
+        ledger.require(not os.path.lexists(target))
+        stage.rename(target)
+    return dict(result, files=len(entries),manifest_sha256=ledger.sha(ledger.encode(entries).encode()))
+
+
+def main():
+    os.umask(0o077)
+    token=os.environ.pop("SEA_TOKEN",None)
+    parser=argparse.ArgumentParser(description=__doc__)
+    commands=parser.add_subparsers(dest="action",required=True)
+    for name in ("sync","verify","rebuild","search","backup","restore","restore-git","report"):
+        p=commands.add_parser(name)
+        p.add_argument("--root",type=Path,required=True)
+        if name=="sync":
+            p.add_argument("--requests",type=int,default=750)
+            p.add_argument("--max-mib",type=int,default=1024)
+        if name=="search":
+            p.add_argument("phrase")
+            p.add_argument("--limit",type=int,default=5)
+            p.add_argument("--history",action="store_true")
+        if name in ("backup","restore","restore-git"):
+            p.add_argument("--destination",type=Path,required=True)
+    args=parser.parse_args()
+    root=secure(args.root)
+    with lock(root):
+        if args.action=="sync":
+            result=sync(root,token,args.requests,args.max_mib)
+        elif args.action in ("verify","rebuild"):
+            result=verify(root,args.action=="rebuild")
+        elif args.action in ("backup","restore"):
+            result=duplicate(root,args.destination,args.action=="restore")
+        elif args.action=="restore-git":
+            secure(args.destination.absolute().parent)
+            result=vaultgit.restore(root,args.destination)
+        elif args.action=="report":
+            result=json.loads((root/"latest.json").read_bytes())
+        else:
+            with closing(ledger.Ledger(root)) as store:
+                result=store.search(args.phrase,args.limit,args.history)
+    print(json.dumps(result,sort_keys=True,separators=(",",":")))
+    return int(isinstance(result,dict) and bool(result.get("failures")))
+
+
+if __name__=="__main__":
+    try:
+        sys.exit(main())
+    except Exception as error:
+        # No credential-bearing exception bodies or untrusted payloads in logs.
+        sys.exit("Archive stopped safely: "+type(error).__name__)

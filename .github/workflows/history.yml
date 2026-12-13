@@ -1,7 +1,5 @@
 name: Public history
 on:
-  push:
-    branches: [archive/foundation-v1]
   schedule:
     - cron: '17 */6 * * *'
   workflow_dispatch:
@@ -12,7 +10,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   publish:
-    if: github.repository == 'Jasmetk0/squash-engine-archive' && (github.ref == 'refs/heads/buuk' || github.ref == 'refs/heads/archive/foundation-v1')
+    if: github.repository == 'Jasmetk0/squash-engine-archive' && github.ref == 'refs/heads/buuk'
     runs-on: ubuntu-24.04
     timeout-minutes: 18
     steps:

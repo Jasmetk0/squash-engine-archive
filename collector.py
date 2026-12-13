@@ -145,7 +145,7 @@ class Client:
     def page(self, uri, family, route, task, key):
         uri=api_uri(uri,BASE+("/"+route if route else ""))
         old=self.store.previous(uri)
-        if old and old[3] > time.time():
+        if old and old[3] > time.time() and family!="repository":
             if task.startswith("work:"):
                 with self.store.db:
                     self.store.db.execute("UPDATE queue SET due=? WHERE route=?", (old[3],route))
