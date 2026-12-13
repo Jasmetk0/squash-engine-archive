@@ -1,7 +1,9 @@
-"""Private Git history for Squash Engine (Python 3.11+, current Git, POSIX).
+"""Private Git history for Squash Engine (Python 3.11+, current Git).
 
-Private disk only, outside all worktrees. Never commit root/git or a restored
-mirror. Snapshots retain observed advertised refs and original Git objects.
+Use a private disk outside all worktrees. On Windows, provision the root
+and restore parent with private inheritable NTFS ACLs before invocation.
+Never commit root/git or a restored mirror. Snapshots retain observed
+advertised refs and original Git objects.
 The SHA-256 chain detects corruption, not an attacker controlling all copies.
 Keep the latest digest independently with the off-host backup. Each new Git
 bundle can require its predecessors. Verify and restore never use a network.
@@ -14,7 +16,9 @@ import json
 import os
 from pathlib import Path
 import re
+import stat
 import subprocess
+import unicodedata
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from tempfile import TemporaryDirectory
@@ -37,14 +41,23 @@ def _check(ok):
 def _git(repo, *args, data=b"", protocol="", timeout=1800):
     # No inherited GIT_DIR, SSH, auth, proxy, global config or hook environment.
     env = {
-        "PATH": os.environ["PATH"], "LC_ALL": "C", "HOME": os.devnull,
-        "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1",
+        "PATH": os.environ["PATH"], "LC_ALL": "C", "HOME": str(repo),
+        "GIT_CONFIG_GLOBAL": str(repo / "disabled-global-config"),
+        "GIT_CONFIG_NOSYSTEM": "1",
         "GIT_ALLOW_PROTOCOL": protocol, "GIT_TERMINAL_PROMPT": "0",
         "GIT_NO_REPLACE_OBJECTS": "1",
     }
+    platform_flags = []
+    if os.name == "nt":
+        for key in ("SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT"):
+            if key in os.environ:
+                env[key] = os.environ[key]
+        env.update(TEMP=str(repo), TMP=str(repo))
+        platform_flags = ["-c", "core.longpaths=true", "-c", "http.sslBackend=schannel"]
     try:
         p = subprocess.run(
-            ["git", "-c", "core.hooksPath=" + os.devnull,
+            ["git", *platform_flags, "-c", "core.hooksPath=" + str(repo / "disabled-hooks"),
+             "-c", "credential.helper=", "-c", "http.sslVerify=true",
              "-c", "http.followRedirects=false", "-c", "gc.auto=0",
              "-c", "maintenance.auto=false", "-c", "fetch.fsckObjects=true",
              "-c", "protocol.allow=never", *args],
@@ -58,15 +71,28 @@ def _git(repo, *args, data=b"", protocol="", timeout=1800):
     return p.stdout
 
 
+def _link(path):
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return False
+    return (stat.S_ISLNK(info.st_mode) or
+            bool(getattr(info, "st_file_attributes", 0) & 0x400))  # FILE_ATTRIBUTE_REPARSE_POINT
+
+
 def _private(path):
     path = Path(path).absolute()
-    _check(not path.is_symlink())
+    _check(not _link(path))
     path = path.resolve()
     _check(not any((p / ".git").exists() for p in (path, *path.parents)))
     return path
 
 
 def _sync(directory):
+    if os.name == "nt":
+        # Windows has no equivalent Python directory fsync. File contents
+        # are flushed separately before the same-volume rename.
+        return
     fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
     try:
         os.fsync(fd)
@@ -75,16 +101,42 @@ def _sync(directory):
 
 
 @contextmanager
-def _locked(root, *, create=False):
-    if os.name != "posix":
-        raise VaultError("Use a private POSIX volume, e.g. Linux or WSL2")
-    import fcntl
+def _windows_lock(path):
+    import msvcrt
 
-    path = _private(_private(root) / "git")
+    lock = path / ".vault.lock"
+    _check(not _link(lock))
+    with lock.open("a+b") as handle:
+        handle.seek(0)
+        try:
+            # Win32 permits byte-range locks extending past EOF.
+            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+        except OSError:
+            raise VaultError("Git archive already in use") from None
+        try:
+            yield path
+        finally:
+            handle.seek(0)
+            msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+
+
+@contextmanager
+def _locked(root, *, create=False):
+    base = _private(root)
+    if os.name == "nt":
+        _check(base.is_dir())  # pre-provisioned NTFS ACL, inherited by children
+    path = _private(base / "git")
     if create:
         path.mkdir(mode=0o700, parents=True, exist_ok=True)
-    _check(path.is_dir() and path.stat().st_uid == os.getuid()
-           and not path.stat().st_mode & 0o077)
+    _check(path.is_dir())
+    if os.name == "nt":
+        with _windows_lock(path):
+            yield path
+        return
+
+    import fcntl
+
+    _check(path.stat().st_uid == os.getuid() and not path.stat().st_mode & 0o077)
     fd = os.open(path, os.O_DIRECTORY | os.O_RDONLY | os.O_NOFOLLOW)
     try:
         try:
@@ -96,9 +148,21 @@ def _locked(root, *, create=False):
         os.close(fd)
 
 
+def _windows_refs(refs):
+    # Reject aliases and file-vs-directory conflicts before Git writes loose
+    # refs. Exact comparison after fetch and restore guards further NTFS rules.
+    normalized = {unicodedata.normalize("NFC", k).casefold() for k in refs}
+    if len(normalized) != len(refs):
+        raise VaultError("Case-colliding Git refs require case-sensitive storage")
+    for key in normalized:
+        parts = key.split("/")
+        if any("/".join(parts[:i]) in normalized for i in range(1, len(parts))):
+            raise VaultError("Git ref path collision on case-insensitive storage")
+
+
 def _line_refs(output):
     refs, head = {}, None
-    for line in output.split(b"\n"):
+    for line in output.splitlines():
         if not line:
             continue
         value, name = line.split(b"\t", 1)
@@ -120,6 +184,8 @@ def _advertised(repo):
                                  URL, protocol="https", timeout=180))
     _check(head in refs and head.startswith("refs/heads/"))
     _check(not any(k.startswith(PIN) or k == PIN[:-1] for k in refs))
+    if os.name == "nt":
+        _windows_refs(refs)
     return refs, head
 
 
@@ -145,7 +211,7 @@ def _install(repo, refs):
 
 
 def _sha(path):
-    _check(path.is_file() and not path.is_symlink())
+    _check(path.is_file() and not _link(path))
     with path.open("rb") as file:
         return hashlib.file_digest(file, "sha256").hexdigest()
 
@@ -163,13 +229,13 @@ def _history(path):
     entries = []
     previous = None
     anchor = path / "TIP"
-    _check(not anchor.is_symlink())
+    _check(not _link(anchor))
     tip = anchor.read_text("ascii") if anchor.exists() else None
     seen = False
     for folder in sorted(path.iterdir()):
-        if folder == anchor or folder.name.startswith(".pending-"):
+        if folder == anchor or folder.name == ".vault.lock" or folder.name.startswith(".pending-"):
             continue
-        _check(folder.is_dir() and not folder.is_symlink())
+        _check(folder.is_dir() and not _link(folder))
         index = len(entries) + 1
         manifest = folder / "manifest.json.gz"
         digest = _sha(manifest)
@@ -180,7 +246,7 @@ def _history(path):
                and record["head"] in record["refs"])
         bundle = folder / "objects.bundle"
         if record["bundle"] is None:
-            _check(not bundle.exists() and not bundle.is_symlink())
+            _check(not bundle.exists() and not _link(bundle))
         else:
             _check(_sha(bundle) == record["bundle"])
         entries.append((folder, record))
@@ -215,6 +281,8 @@ def _replay(repo, entries, *, restore=False):
         pins.update(added)
     if restore:
         current = entries[-1][1]
+        if os.name == "nt":
+            _windows_refs(current["refs"])
         _install(repo, current["refs"])
         _git(repo, "symbolic-ref", "HEAD", current["head"])
         expected = current["refs"] | {PIN + oid: oid for oid in pins}
@@ -249,7 +317,7 @@ def _bundle(repo, path, refs, known, pins):
     negative = {"^" + PIN + oid for oid in pins if known[oid] == "commit"}
     revisions = b"".join(os.fsencode(r) + b"\n" for r in sorted(positive | negative))
     _git(repo, "bundle", "create", str(path), "--stdin", data=revisions)
-    with path.open("rb") as stream:
+    with path.open("r+b") as stream:
         os.fsync(stream.fileno())
     return _sha(path)
 
@@ -322,7 +390,7 @@ def restore(root: Path, destination: Path) -> dict:
             repo = Path(work) / "mirror.git"
             repo.mkdir(mode=0o700)
             _replay(repo, entries, restore=True)
-            _check(not destination.exists() and not destination.is_symlink())
+            _check(not destination.exists() and not _link(destination))
             repo.rename(destination)
             _sync(destination.parent)
         return _summary(entries)

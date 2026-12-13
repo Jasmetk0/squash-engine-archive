@@ -3,7 +3,6 @@ import gzip
 import json
 import os
 from pathlib import Path
-import shutil
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -11,13 +10,13 @@ from unittest.mock import patch
 import vaultgit as git
 
 
-@unittest.skipUnless(os.name == "posix", "private Git vault requires POSIX")
 class GitVaultTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         base = Path(temporary.name)
-        self.root = base / "private"
+        self.root = base / "private storage"
+        self.root.mkdir(mode=0o700)
         self.origin = base / "fixture.git"
         self.destination = base / "recreated.git"
         self.origin.mkdir()
@@ -85,7 +84,7 @@ class GitVaultTests(unittest.TestCase):
                    sorted((self.root / "git").glob("*/manifest.json.gz"))]
         self.assertEqual(records[0]["refs"], before)
         self.assertEqual(records[1]["previous"], first["snapshot"])
-        shutil.rmtree(self.origin)  # all remaining operations must work offline
+        self.origin.rename(self.origin.with_name("disconnected.git"))  # all remaining operations must work offline
         self.assertEqual(third, git.verify(self.root))
         self.assertEqual(third, git.restore(self.root, self.destination))
         actual = git._refs(self.destination)
@@ -112,7 +111,7 @@ class GitVaultTests(unittest.TestCase):
         result = git.verify(self.root)
         self.assertEqual((result["commits"], result["bundles"]), (3, 3))
         directory = self.root / "git"
-        shutil.rmtree(directory / (directory / "TIP").read_text())
+        (directory / (directory / "TIP").read_text()).rename(self.root / "missing")
         with self.assertRaises(git.VaultError):
             git.verify(self.root)
         with self.assertRaises(git.VaultError):
@@ -146,14 +145,22 @@ class GitVaultTests(unittest.TestCase):
         with git._locked(self.root, create=True):
             with self.assertRaises(git.VaultError):
                 git.capture(self.root)
-        self.assertEqual((self.root / "git").stat().st_mode & 0o077, 0)
+        if os.name != "nt":
+            self.assertEqual((self.root / "git").stat().st_mode & 0o077, 0)
         (self.root / ".git").mkdir()
         with self.assertRaises(git.VaultError):
             git.capture(self.root)
         (self.root / ".git").rmdir()
-        (self.root / "git").chmod(0o755)
-        with self.assertRaises(git.VaultError):
-            git.capture(self.root)
+        if os.name != "nt":
+            (self.root / "git").chmod(0o755)
+            with self.assertRaises(git.VaultError):
+                git.capture(self.root)
+
+    def test_windows_ref_collisions_fail_closed(self):
+        for pair in (("Main", "main"), ("Main", "main/child"), ("A/Tree", "a/tree")):
+            with self.assertRaises(git.VaultError):
+                git._windows_refs({"refs/heads/" + item for item in pair})
+        git._windows_refs({"refs/pull/42/head", "refs/pull/42/merge"})
 
     def test_malformed_advertisement_and_sensitive_git_error(self):
         with self.assertRaises(git.VaultError):
