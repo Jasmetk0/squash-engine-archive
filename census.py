@@ -6,10 +6,13 @@ Error codes: HTTP status, 1 transport, 2 malformed/inconclusive, 3 budget,
 """
 import argparse
 import datetime as dt
+import hashlib
 import http.client
 import json
 import os
+from pathlib import Path
 import re
+import tempfile
 import time
 from urllib.parse import parse_qs, urlencode, urlsplit
 
@@ -94,7 +97,63 @@ class Client:
             conn.close()
 
 
-def refs(data):
+class PublicIndex:
+    """Optional safe projections. Unrecognized names are hashed as bytes, never copied."""
+    expiry_header = "expires_at\tid\tsize_in_bytes\trun_id\n"
+
+    def __init__(self):
+        self.ref_rows = []
+        self.deadlines = []
+
+    def add_ref(self, name, sha):
+        match = re.fullmatch(rb"refs/pull/([1-9][0-9]*)/(head|merge)", name)
+        if name == b"refs/heads/buuk":
+            kind, key = "buuk", "buuk"
+        elif match:
+            kind = "pull_head" if match[2] == b"head" else "pull_merge"
+            key = number(int(match[1]))
+        else:
+            kind = "other"
+            if name.startswith(b"refs/heads/"):
+                kind = "branch"
+            elif name.startswith(b"refs/tags/"):
+                kind = "tag"
+            key = hashlib.sha256(name).hexdigest()
+        self.ref_rows.append((kind, key, sha.decode("ascii")))
+
+    def add_artifact(self, key, expiry, size, row):
+        run = row["workflow_run"]
+        check(number(run["repository_id"]) == 1195215286, 5)
+        run_id = number(run["id"])
+        check(key > 0 and run_id > 0)
+        self.deadlines.append((utc(expiry), key, size, run_id))
+
+    def ready(self, result):
+        return (not {"source", "refs", "artifact_pages"}.intersection(result["errors"])
+                and result.get("refs") == len(self.ref_rows)
+                and result.get("artifacts_seen") == result.get("artifacts")
+                and result.get("artifacts_live") == len(self.deadlines))
+
+    def expiry_tsv(self, limit=None):
+        return self.expiry_header + "".join(
+            f"{expiry}\t{key}\t{size}\t{run}\n"
+            for expiry, key, size, run in sorted(self.deadlines)[:limit])
+
+    def write(self, dest):
+        # Stage both complete projections together on the destination filesystem.
+        with tempfile.TemporaryDirectory(dir=dest.parent) as stage:
+            pair = Path(stage, "pair")
+            pair.mkdir()
+            rows = "".join(f"{kind}\t{key}\t{sha}\n"
+                           for kind, key, sha in sorted(self.ref_rows))
+            (pair / "refs.tsv").write_text("kind\tid\tsha\n" + rows, encoding="ascii", newline="\n")
+            (pair / "expiry.tsv").write_text(self.expiry_tsv(), encoding="ascii", newline="\n")
+            if os.path.lexists(dest):
+                raise FileExistsError
+            pair.rename(dest)
+
+
+def refs(data, index=None):
     """Parse Git's public v0 advertisement. Ignore HEAD and peeled-tag aliases."""
     header = b"001e# service=git-upload-pack\n0000"
     check(data.startswith(header))
@@ -116,6 +175,8 @@ def refs(data):
             continue
         check(name.startswith(b"refs/") and name not in names)
         names.add(name)
+        if index is not None:
+            index.add_ref(name, sha)
         if name == b"refs/heads/buuk":
             tip = sha.decode("ascii")
     return dict(buuk_sha=tip, refs=len(names),
@@ -140,7 +201,7 @@ def count(client, path, **params):
     return result
 
 
-def artifacts(client, out, now):
+def artifacts(client, out, now, index=None):
     """Visit first, then oldest pages first. Publish totals only after reconciliation."""
     seen = set()
     live = size = day = week = 0
@@ -163,7 +224,10 @@ def artifacts(client, out, now):
             if not row["expired"]:
                 expiry = timestamp(row["expires_at"])
                 live += 1
-                size += number(row["size_in_bytes"])
+                amount = number(row["size_in_bytes"])
+                if index is not None:
+                    index.add_artifact(key, expiry, amount, row)
+                size += amount
                 earliest = expiry if earliest is None else min(earliest, expiry)
                 day += expiry <= now + dt.timedelta(days=1)
                 week += expiry <= now + dt.timedelta(days=7)
@@ -179,7 +243,7 @@ def artifacts(client, out, now):
         out["earliest_expiry"] = utc(earliest)
 
 
-def census(client, now=None):
+def census(client, now=None, *, index=None):
     now = now or dt.datetime.now(UTC)
     out = {"at": utc(now), "errors": {}}
 
@@ -206,7 +270,7 @@ def census(client, now=None):
 
     probe("source", source)
     if "source" not in out["errors"]:
-        probe("refs", lambda: out.update(refs(client.get(ADVERTISEMENT)[0])))
+        probe("refs", lambda: out.update(refs(client.get(ADVERTISEMENT)[0], index)))
         probe("commits_buuk", lambda: count(client, "/commits", sha=out.get("buuk_sha", "buuk")))
         for key, path in (("runs", "runs"), ("workflows", "workflows")):
             probe(key, lambda: number(client.get(BASE + "/actions/" + path,
@@ -227,7 +291,7 @@ def census(client, now=None):
             probe("pulls_closed", lambda: number(out["pulls"] - out["pulls_open"]))
         if "pulls" in out and "issues_and_pulls" in out:
             probe("issues", lambda: number(out["issues_and_pulls"] - out["pulls"]))
-        probe("artifact_pages", lambda: artifacts(client, out, now))
+        probe("artifact_pages", lambda: artifacts(client, out, now, index))
         # Search can lag behind REST. Keep its result separate and explicitly named.
         probe("pulls_merged_indexed", merged_index)
     out.update(requests=client.requests, response_bytes=client.response_bytes)
@@ -237,8 +301,11 @@ def census(client, now=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", help="also save the single JSON line to a NEW file")
+    parser.add_argument("--index", type=Path, help="write refs.tsv and expiry.tsv into a NEW directory")
+    parser.add_argument("--urgent", action="store_true", help="append up to eight live deadlines as TSV")
     args = parser.parse_args()
-    result = census(Client(os.environ.get("GITHUB_TOKEN")))
+    index = PublicIndex() if args.index or args.urgent else None
+    result = census(Client(os.environ.get("GITHUB_TOKEN")), index=index)
     line = json.dumps(result, sort_keys=True, separators=(",", ":"), allow_nan=False)
     print(line)
     if args.output:
@@ -247,6 +314,16 @@ def main():
                 file.write(line + "\n")
         except OSError:
             return 2
+    if index is not None:
+        if not index.ready(result):
+            return 1
+        if args.index:
+            try:
+                index.write(args.index)
+            except OSError:
+                return 2
+        if args.urgent:
+            print(index.expiry_tsv(limit=8), end="")
     return int("source" in result["errors"])
 
 

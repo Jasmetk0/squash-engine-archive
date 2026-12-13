@@ -1,5 +1,6 @@
 import contextlib
 import datetime as dt
+import hashlib
 import io
 import json
 from pathlib import Path
@@ -44,16 +45,18 @@ class Fake:
             rows = []
             for n in range(100 * (page-1), min(page*100, 203)):
                 expiry = NOW + dt.timedelta(days=n+1)
-                rows.append(dict(id=n, expired=n == 2, size_in_bytes=10, name=SECRET,
+                rows.append(dict(id=1000+n, expired=n == 2, size_in_bytes=10, name=SECRET,
+                                 workflow_run=dict(id=2000+n, repository_id=1195215286),
+                                 url=SECRET, digest=SECRET,
                                  expires_at=c.utc(expiry)))
             if page == 3 and self.drift:
-                rows[0]["id"] = 1
+                rows[0]["id"] = 1001
             return dict(artifacts=rows, total_count=203), ""
         if "/actions/" in path:
             return {"total_count": 15432, "extra": SECRET}, ""
         if path == "/search/issues":
             return {"incomplete_results": self.incomplete, "total_count": 13}, ""
-        if path == c.BASE + "/commits" and params["sha"] != SHA:
+        if path == c.BASE + "/commits" and params["sha"] not in (SHA, "buuk"):
             raise AssertionError("commit count must use advertised tip")
         n = {"/issues": 42, "/pulls": 7 if params.get("state") == "open" else 30,
              "/releases": 0, "/labels": 1}.get(path[len(c.BASE):], 12000)
@@ -122,6 +125,80 @@ class TestInventory(unittest.TestCase):
                 self.assertNotIn(SECRET, data)
                 self.assertEqual(c.main(), 2)
                 self.assertEqual(path.read_text(), data)
+
+
+class TestPublicIndex(unittest.TestCase):
+    def invoke(self, fake, *args):
+        with patch("sys.argv", ["census.py", *map(str, args)]), \
+                patch.object(c, "Client", return_value=fake), \
+                contextlib.redirect_stdout(io.StringIO()) as capture:
+            code = c.main()
+        lines = capture.getvalue().splitlines()
+        self.assertNotIn(SECRET, capture.getvalue())
+        return code, json.loads(lines[0]), lines[1:]
+
+    def test_exact_allowlists_and_urgent_deadlines(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path, summary = Path(temp, "idx"), Path(temp, "summary.json")
+            code, data, urgent = self.invoke(Fake(), "--index", path, "--urgent", "--output", summary)
+            self.assertEqual(code, 0)
+            self.assertEqual(data, json.loads(summary.read_text()))
+            self.assertEqual(sorted(p.name for p in path.iterdir()), ["expiry.tsv", "refs.tsv"])
+            refs = (path / "refs.tsv").read_text().splitlines()
+            self.assertEqual(refs[0], "kind\tid\tsha")
+            self.assertEqual(len(refs), data["refs"] + 1)
+            self.assertIn(f"pull_head\t42\t{SHA}", refs)
+            self.assertIn(f"pull_merge\t42\t{SHA}", refs)
+            self.assertIn(f"buuk\tbuuk\t{SHA}", refs)
+            for kind, raw in (("branch", "refs/heads/" + SECRET), ("tag", "refs/tags/v1"),
+                              ("other", "refs/notes/custom")):
+                digest = hashlib.sha256(raw.encode()).hexdigest()
+                self.assertIn(f"{kind}\t{digest}\t{SHA}", refs)
+            expiry = (path / "expiry.tsv").read_text().splitlines()
+            self.assertEqual(expiry[0], "expires_at\tid\tsize_in_bytes\trun_id")
+            self.assertEqual(len(expiry), data["artifacts_live"] + 1)
+            self.assertEqual(expiry[1], "2026-12-14T00:00:00Z\t1000\t10\t2000")
+            self.assertEqual(expiry[1:], sorted(expiry[1:]))
+            self.assertNotIn("\t1002\t", "\n".join(expiry))
+            self.assertNotIn(SECRET, "\n".join(refs + expiry))
+            self.assertEqual(urgent, expiry[:9])
+            self.assertEqual(self.invoke(Fake(), "--index", path)[0], 2)
+            self.assertEqual((path / "expiry.tsv").read_text().splitlines(), expiry)
+
+    def test_ref_or_artifact_gaps_withhold_both_files_and_urgent_rows(self):
+        class Broken(Fake):
+            def get(self, path, **params):
+                obj, link = super().get(path, **params)
+                if path == c.ADVERTISEMENT and self.failure == "refs":
+                    obj = obj[:-1]
+                if path.endswith("/artifacts") and self.failure == "run":
+                    obj["artifacts"][0]["workflow_run"]["id"] = SECRET
+                return obj, link
+
+        with tempfile.TemporaryDirectory() as temp:
+            for failure in ("drift", "run", "refs", "visibility"):
+                fake = Broken()
+                fake.failure = failure
+                fake.drift = failure == "drift"
+                fake.private = failure == "visibility"
+                path = Path(temp, failure)
+                code, data, urgent = self.invoke(fake, "--index", path, "--urgent")
+                self.assertEqual(code, 1)
+                self.assertTrue(data["errors"])
+                self.assertFalse(path.exists())
+                self.assertEqual(urgent, [])
+
+    def test_empty_live_set_and_urgent_without_files(self):
+        class Empty(Fake):
+            def get(self, path, **params):
+                if path.endswith("/artifacts"):
+                    return {"artifacts": [], "total_count": 0}, ""
+                return super().get(path, **params)
+
+        code, data, urgent = self.invoke(Empty(), "--urgent")
+        self.assertEqual(code, 0)
+        self.assertEqual(data["artifacts_live"], 0)
+        self.assertEqual(urgent, ["expires_at\tid\tsize_in_bytes\trun_id"])
 
 
 class TestTransport(unittest.TestCase):
