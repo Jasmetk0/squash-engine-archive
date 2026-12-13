@@ -251,6 +251,8 @@ def main(args=None):
                               response_bytes=client.response_bytes), sort_keys=True))
     except Exception as error:
         # Never pass remote payloads, local paths or credential-bearing errors to CI.
+        import traceback
+        print(json.dumps({"lines":[x.lineno for x in traceback.extract_tb(error.__traceback__)]}),file=sys.stderr)
         status = error.code if isinstance(error, Gap) else 2
         print(json.dumps({"gap": status, "requests": client.requests if client else 0,
                           "response_bytes": client.response_bytes if client else 0}), file=sys.stderr)
