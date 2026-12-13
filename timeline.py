@@ -167,7 +167,7 @@ def collect(client):
         check(head.get("repo") is None or head["repo"]["private"] is False, 5)
         rows[key] = Row(key, "pr", "merged" if merged != MISSING else issue.state,
                         int(pull["draft"]), issue.created, issue.closed, merged,
-                        digest(pull["merge_commit_sha"]) if merged != MISSING else MISSING,
+                        digest(pull.get("merge_commit_sha")) if merged != MISSING else MISSING,
                         digest(head["sha"]), issue.comments)
     check(not pending, 4)
     verify_source(client)
@@ -193,6 +193,8 @@ def summarize(rows):
         increment(row.created, field)
         if row.state == "merged":
             increment(row.merged, "merged")
+            if row.merge_sha==MISSING:
+                totals["missing_merge_sha"]+=1
         if row.state == "open":
             totals["open_" + field] += 1
         totals["drafts"] += row.draft
@@ -251,8 +253,6 @@ def main(args=None):
                               response_bytes=client.response_bytes), sort_keys=True))
     except Exception as error:
         # Never pass remote payloads, local paths or credential-bearing errors to CI.
-        import traceback
-        print(json.dumps({"lines":[x.lineno for x in traceback.extract_tb(error.__traceback__)]}),file=sys.stderr)
         status = error.code if isinstance(error, Gap) else 2
         print(json.dumps({"gap": status, "requests": client.requests if client else 0,
                           "response_bytes": client.response_bytes if client else 0}), file=sys.stderr)

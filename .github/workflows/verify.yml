@@ -28,22 +28,3 @@ jobs:
         if: runner.os == 'Windows'
         shell: powershell
         run: .\windows\Test-Setup.ps1
-      - name: Check public response fields without publishing payloads
-        if: always() && github.event_name == 'push' && runner.os == 'Linux'
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: |
-          python - <<'PY'
-          import census, timeline, os
-          c=census.Client(os.environ["GITHUB_TOKEN"])
-          for name in ('/issues','/pulls'):
-              batch,link=c.get(census.BASE+name,**timeline.QUERY)
-              keys=['number','draft','merged_at','merge_commit_sha','head','closed_at','created_at','state','comments','pull_request']
-              print({k:sum(k in row for row in batch) for k in keys})
-              print([k for k in ('direction','state','sort','page','per_page','before','after') if k+'=' in link])
-              try:
-                  print('next', bool(timeline.continuation(name,link,1)))
-              except Exception:
-                  print('invalid link')
-          PY
-          python timeline.py --output "$RUNNER_TEMP/timeline.tsv"

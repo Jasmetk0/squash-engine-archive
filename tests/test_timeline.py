@@ -76,6 +76,13 @@ class TimelineTest(unittest.TestCase):
         self.assertEqual(result["totals"], dict(issues=1, pulls=2, merged=1, comments=9,
                          open_issues=1, open_pulls=1, drafts=1, number_holes=0))
 
+    def test_missing_merge_sha_is_unknown_not_invented(self):
+        del self.client.pulls[0]["merge_commit_sha"]
+        result = timeline.export(self.client,self.path)
+        self.assertEqual(result["totals"]["missing_merge_sha"],1)
+        self.assertEqual(result["totals"]["merged"],1)
+        self.assertIn(CLOSED+"\t-\t",self.path.read_text())
+
     def test_closed_without_merge(self):
         self.client.pulls[0]["merged_at"] = None
         result = timeline.export(self.client, self.path)
