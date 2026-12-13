@@ -216,6 +216,14 @@ def duplicate(root,destination,restore=False):
         result=verify(stage,True)
         if not restore:
             ledger.atomic(stage/"CHECKSUMS.json",ledger.encode(entries).encode())
+        # Direct library callers need the same private modes as CLI users,
+        # independent of their umask and intermediate mkdir parents.
+        if os.name!="nt":
+            for folder,dirs,files in os.walk(stage):
+                for name in dirs:
+                    (Path(folder)/name).chmod(0o700)
+                for name in files:
+                    (Path(folder)/name).chmod(0o600)
         if os.name=="nt":
             # Use explicit ACLs even after a same-volume directory rename.
             common=Path(__file__).with_name("Common.ps1")
