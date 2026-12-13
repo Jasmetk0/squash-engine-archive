@@ -1,0 +1,22 @@
+name: Check scope4
+on:
+  push:
+    branches: ['audit/scope4']
+permissions:
+  contents: read
+jobs:
+  audit:
+    if: github.repository == 'Jasmetk0/squash-engine-archive' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Replay public snapshots
+        run: python3 -B chain_probe.py
+      - name: Read public category counts
+        if: always()
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 -B scope_probe.py
