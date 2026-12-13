@@ -251,6 +251,42 @@ def json_metrics(line, known, reads=False):
     yield from nested(obj,known,reads)
 
 
+# Explicit source conventions only. No ranges, estimates, unlabeled values or speedup claims.
+PAIR = {"before":"before","after":"after","baseline":"baseline","candidate":"candidate",
+        "original full copy":"original","reduced copy":"reduced","buuk":"baseline",
+        "g (before)":"before","gb (after)":"after","before cold":"before_cold",
+        "after cold":"after_cold","before warm":"before_warm","after warm":"after_warm"}
+UNITS={"s":"s","ms":"ms","kib":"KiB","mib":"MiB","gib":"GiB","bytes":"bytes"}
+NUM=r"[0-9]{1,14}(?:\.[0-9]{1,16})?"
+
+
+def paired(columns,cells):
+    if not columns or len(columns)!=len(cells) or not cells[0]:
+        return
+    op=cells[0] if cells[0] in OPS else "unspecified"
+    known_week=re.fullmatch(r"w([0-9]{1,3})",cells[0])
+    week=int(known_week[1]) if known_week else 0
+    for key,value in zip(columns[1:],cells[1:]):
+        if columns.count(key)!=1:
+            continue
+        key=key.strip(chr(96))
+        if key in PAIR:
+            match=re.fullmatch("("+NUM+r")\s+(s|ms|kib|mib|gib|bytes)",value)
+            if match:
+                name="duration" if match[2] in ("s","ms") else "size"
+                yield op,PAIR[key]+"_"+name,match[1],UNITS[match[2]],0,week
+        elif header:=re.fullmatch(r"([ab]) (wall|cpu) (s|ms)",key):
+            if re.fullmatch(NUM,value):
+                yield op,header[1]+"_"+header[2],value,header[3],0,week
+        elif header:=re.fullmatch(r"w([0-9]{1,3}) a→b wall \(s\)",key):
+            match=re.fullmatch("("+NUM+")→("+NUM+")",value)
+            if match:
+                yield op,"a_wall",match[1],"s",0,int(header[1])
+                yield op,"b_wall",match[2],"s",0,int(header[1])
+        elif key=="instrumented cumulative seconds" and re.fullmatch(NUM,value):
+            yield op,"instrumented_cumulative",value,"s",0,week
+
+
 def measures(text, path, stats):
     known = path.startswith(KNOWN)
     if path.endswith(b".md"):
@@ -261,9 +297,11 @@ def measures(text, path, stats):
                 columns = None
                 continue
             cells = [c.strip().lower() for c in line[1:-1].split("|")]
-            if cells[0] in ("operation", "stage", "phase"):
-                columns = cells
-            elif columns and len(cells) == len(columns) and cells[0] in OPS:
+            if columns is None:
+                columns=cells
+                continue
+            j=0
+            if len(cells)==len(columns) and cells[0] in OPS:
                 row = {"operation": cells[0]}
                 for key, value in zip(columns, cells):
                     if columns.count(key) != 1 or not re.fullmatch(r"[0-9]{1,16}(\.[0-9]{1,24})?", value):
@@ -274,6 +312,9 @@ def measures(text, path, stats):
                         row[key] = int(value)
                 for j, measurement in enumerate(record(row), 1):
                     yield i, j, measurement
+            for measurement in paired(columns,cells):
+                j+=1
+                yield i,j,measurement
         return
     lines = text.split("\n") if path.endswith(b".jsonl") else (text,)
     for i, line in enumerate(lines, 1):

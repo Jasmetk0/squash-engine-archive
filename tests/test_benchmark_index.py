@@ -25,6 +25,21 @@ class Reports(unittest.TestCase):
         self.assertEqual(len(self.collect(data)[0]),0)
         self.assertEqual(len(self.collect(data,b"docs/evidence/native-long-run-reads-sample.json")[0]),2)
 
+    def test_typed_paired_reports_without_free_text(self):
+        text = ("| Scenario | Before | After | change |\n"
+                "| --- | --- | --- | --- |\n"
+                "| W4 | 5.96 s | 2.41 s | -59% |\n"
+                "| X | ~1 s | 1-3 s | 20 ms |\n\n"
+                "| operation | W09 A→B wall (s) | A CPU s | B CPU s |\n"
+                "| --- | --- | --- | --- |\n"
+                "| cold setup | 60.006→60.833 | 15.4 | 14.5 |")
+        rows,bad=self.collect(text,b"report.md")
+        self.assertEqual(len(rows),6)
+        self.assertEqual(rows[1],(3,2,("unspecified","after_duration","2.41","s",0,4)))
+        self.assertEqual(rows[2][2][5],9)
+        self.assertNotIn("cold setup",str(rows))
+        self.assertEqual(rows[-1][2][1],"b_cpu")
+
     def test_strict_keys_and_limits(self):
         rows, invalid = self.collect(
             '{"players":1040,"week":16,"wall_seconds":1.2345,"label":"save",'
