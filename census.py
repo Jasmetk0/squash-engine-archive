@@ -3,6 +3,8 @@
 Counts describe a short observation window, not a transactional snapshot.
 Error codes: HTTP status, 1 transport, 2 malformed/inconclusive, 3 budget,
 4 changing page set, 5 repository identity/public visibility mismatch.
+Keep the JSON with the two TSVs. When artifacts_complete=0, deadline rows
+are observations only. Never infer absence or deletion from a partial scan.
 """
 import argparse
 import datetime as dt
@@ -52,9 +54,9 @@ class Client:
 
     def __init__(self, token=None):
         self.token = token
-        self.limit = 85 if token else 48
+        self.limit = 160 if token else 48
         self.requests = self.response_bytes = 0
-        self.deadline = time.monotonic() + 95
+        self.deadline = time.monotonic() + 240
         self.stop = False
 
     def get(self, path, **params):
@@ -121,18 +123,18 @@ class PublicIndex:
             key = hashlib.sha256(name).hexdigest()
         self.ref_rows.append((kind, key, sha.decode("ascii")))
 
-    def add_artifact(self, key, expiry, size, row):
-        run = row["workflow_run"]
-        check(number(run["repository_id"]) == 1195215286, 5)
-        run_id = number(run["id"])
-        check(key > 0 and run_id > 0)
-        self.deadlines.append((utc(expiry), key, size, run_id))
-
     def ready(self, result):
-        return (not {"source", "refs", "artifact_pages"}.intersection(result["errors"])
-                and result.get("refs") == len(self.ref_rows)
-                and result.get("artifacts_seen") == result.get("artifacts")
-                and result.get("artifacts_live") == len(self.deadlines))
+        if {"source", "refs"}.intersection(result["errors"]):
+            return False
+        if result.get("refs") != len(self.ref_rows):
+            return False
+        if result.get("artifacts_complete") == 1:
+            return ("artifact_pages" not in result["errors"]
+                    and result["artifacts_seen"] == result["artifacts"]
+                    and result["artifacts_live"] == len(self.deadlines))
+        return (result.get("artifacts_complete") == 0
+                and "artifact_pages" in result["errors"]
+                and result.get("artifacts_observed_live") == len(self.deadlines))
 
     def expiry_tsv(self, limit=None):
         return self.expiry_header + "".join(
@@ -140,7 +142,7 @@ class PublicIndex:
             for expiry, key, size, run in sorted(self.deadlines)[:limit])
 
     def write(self, dest):
-        # Stage both complete projections together on the destination filesystem.
+        # Stage both validated projections together on the destination filesystem.
         with tempfile.TemporaryDirectory(dir=dest.parent) as stage:
             pair = Path(stage, "pair")
             pair.mkdir()
@@ -202,45 +204,92 @@ def count(client, path, **params):
 
 
 def artifacts(client, out, now, index=None):
-    """Visit first, then oldest pages first. Publish totals only after reconciliation."""
-    seen = set()
-    live = size = day = week = 0
-    earliest = None
+    """Observe first and then oldest pages first. A moving list is not a snapshot."""
+    observed = {}  # artifact ID -> latest validated live details, or None if expired
+    totals = []
+    drift = False
+    interrupted = None
+    retried = set()
     page = 1
     while True:
-        obj, _ = client.get(BASE + "/actions/artifacts", per_page=100, page=page)
+        try:
+            obj, _ = client.get(BASE + "/actions/artifacts", per_page=100, page=page)
+        except Gap as error:
+            # Keep validated pages on transport/budget/server interruption only.
+            # Permissions, identity and malformed data still block publication.
+            transient = error.code == 1 or 500 <= error.code < 600
+            if transient and page not in retried and not getattr(client, "stop", False):
+                retried.add(page)
+                time.sleep(1)
+                continue
+            if not totals or not (error.code in (3, 429) or transient):
+                raise
+            interrupted = error.code
+            break
         total = number(obj["total_count"])
-        if page == 1:
-            out["artifacts"] = total
-            out["artifacts_seen"] = 0
-        check(total == out["artifacts"], 4)
+        totals.append(total)
         rows = obj["artifacts"]
-        check(isinstance(rows, list) and len(rows) == min(100, total - (page - 1) * 100), 4)
+        check(isinstance(rows, list) and len(rows) <= 100)
+        expected = max(0, min(100, total - (page - 1) * 100))
+        drift |= total != totals[0] or len(rows) != expected
         for row in rows:
             key = number(row["id"])
-            check(key not in seen, 4)
-            seen.add(key)
-            check(type(row["expired"]) is bool)
+            check(key > 0 and type(row["expired"]) is bool)
+            drift |= key in observed
+            details = None
             if not row["expired"]:
                 expiry = timestamp(row["expires_at"])
-                live += 1
                 amount = number(row["size_in_bytes"])
+                run_id = None
                 if index is not None:
-                    index.add_artifact(key, expiry, amount, row)
-                size += amount
-                earliest = expiry if earliest is None else min(earliest, expiry)
-                day += expiry <= now + dt.timedelta(days=1)
-                week += expiry <= now + dt.timedelta(days=7)
-            out["artifacts_seen"] += 1
-        if len(seen) == total:
+                    run = row["workflow_run"]
+                    check(number(run["repository_id"]) == 1195215286, 5)
+                    run_id = number(run["id"])
+                    check(run_id > 0)
+                details = (expiry, amount, run_id)
+            observed[key] = details
+        if len(totals) == 1:
+            page = (total + 99) // 100
+            if page < 2:
+                break
+        elif page == 1:
             break
-        page = (total + 99) // 100 if page == 1 else page - 1
-        check(page > 1, 4)
-    out.update(artifacts_live=live, artifacts_expired=total-live,
-               artifacts_live_bytes=number(size), artifacts_expiring_24h=day,
-               artifacts_expiring_7d=week)
-    if earliest is not None:
-        out["earliest_expiry"] = utc(earliest)
+        else:
+            page -= 1
+            if page == 1 and not drift and len(observed) == totals[0]:
+                break
+            # One bounded refresh of the head catches new arrivals during drift.
+
+    live = size = day = week = 0
+    earliest = None
+    for key, details in observed.items():
+        if details is None:
+            continue
+        expiry, amount, run_id = details
+        live += 1
+        size += amount
+        if index is not None:
+            index.deadlines.append((utc(expiry), key, amount, run_id))
+        earliest = expiry if earliest is None else min(earliest, expiry)
+        day += expiry <= now + dt.timedelta(days=1)
+        week += expiry <= now + dt.timedelta(days=7)
+    size = number(size)
+    complete = not drift and interrupted is None and len(observed) == totals[0]
+    out.update(artifacts_total_min=min(totals), artifacts_total_max=max(totals),
+               artifacts_seen=len(observed), artifacts_complete=int(complete))
+    if complete:
+        out.update(artifacts=totals[0], artifacts_live=live, artifacts_expired=totals[0]-live,
+                   artifacts_live_bytes=size, artifacts_expiring_24h=day,
+                   artifacts_expiring_7d=week)
+        if earliest is not None:
+            out["earliest_expiry"] = utc(earliest)
+    else:
+        out["errors"]["artifact_pages"] = interrupted or 4
+        out.update(artifacts_observed_live=live, artifacts_observed_live_bytes=size,
+                   artifacts_observed_expired=len(observed)-live,
+                   artifacts_observed_expiring_24h=day, artifacts_observed_expiring_7d=week)
+        if earliest is not None:
+            out["earliest_observed_expiry"] = utc(earliest)
 
 
 def census(client, now=None, *, index=None):
@@ -263,8 +312,8 @@ def census(client, now=None, *, index=None):
               and info["private"] is False and info["visibility"] == "public", 5)
         out.update(created_at=utc(timestamp(info["created_at"])), size_kib=number(info["size"]))
 
-    def merged_index():
-        data, _ = client.get("/search/issues", q=f"repo:{REPO} is:pr is:merged", per_page=1)
+    def indexed(query):
+        data, _ = client.get("/search/issues", q=f"repo:{REPO} {query}", per_page=1)
         check(data["incomplete_results"] is False)
         return number(data["total_count"])
 
@@ -291,9 +340,10 @@ def census(client, now=None, *, index=None):
             probe("pulls_closed", lambda: number(out["pulls"] - out["pulls_open"]))
         if "pulls" in out and "issues_and_pulls" in out:
             probe("issues", lambda: number(out["issues_and_pulls"] - out["pulls"]))
+        # Search can lag behind REST. Keep its results separate and explicitly named.
+        probe("issues_indexed", lambda: indexed("is:issue"))
+        probe("pulls_merged_indexed", lambda: indexed("is:pr is:merged"))
         probe("artifact_pages", lambda: artifacts(client, out, now, index))
-        # Search can lag behind REST. Keep its result separate and explicitly named.
-        probe("pulls_merged_indexed", merged_index)
     out.update(requests=client.requests, response_bytes=client.response_bytes)
     return out
 

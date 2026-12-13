@@ -55,7 +55,8 @@ class Fake:
         if "/actions/" in path:
             return {"total_count": 15432, "extra": SECRET}, ""
         if path == "/search/issues":
-            return {"incomplete_results": self.incomplete, "total_count": 13}, ""
+            count = 11 if params["q"] == f"repo:{c.REPO} is:issue" else 13
+            return {"incomplete_results": self.incomplete, "total_count": count}, ""
         if path == c.BASE + "/commits" and params["sha"] not in (SHA, "buuk"):
             raise AssertionError("commit count must use advertised tip")
         n = {"/issues": 42, "/pulls": 7 if params.get("state") == "open" else 30,
@@ -74,8 +75,8 @@ class TestInventory(unittest.TestCase):
         self.assertLess(len(json.dumps(result)), 5000)
         expected = dict(buuk_sha=SHA, branches=2, tags=1, pull_heads=1, pull_merges=1,
                         refs=6, commits_buuk=12000, pulls=30, pulls_open=7, pulls_closed=23,
-                        issues=12, pulls_merged_indexed=13, labels=1, releases=0, runs=15432,
-                        artifacts=203, artifacts_seen=203, artifacts_live=202,
+                        issues=12, issues_indexed=11, pulls_merged_indexed=13, labels=1, releases=0, runs=15432,
+                        artifacts=203, artifacts_seen=203, artifacts_live=202, artifacts_complete=1,
                         artifacts_live_bytes=2020, artifacts_expired=1, artifacts_expiring_24h=1,
                         artifacts_expiring_7d=6, earliest_expiry="2026-12-14T00:00:00Z")
         for key, value in expected.items():
@@ -86,9 +87,22 @@ class TestInventory(unittest.TestCase):
         fake.drift = True
         result = c.census(fake, NOW)
         self.assertEqual(result["errors"]["artifact_pages"], 4)
-        self.assertEqual(result["artifacts_seen"], 100)
+        self.assertEqual(result["artifacts_seen"], 202)
+        self.assertEqual(result["artifacts_complete"], 0)
+        self.assertEqual(result["artifacts_observed_live"], 201)
+        self.assertEqual(result["artifacts_observed_live_bytes"], 2010)
+        self.assertEqual(result["earliest_observed_expiry"], "2026-12-14T00:00:00Z")
+        self.assertNotIn("artifacts", result)
         self.assertNotIn("artifacts_live_bytes", result)
         self.assertNotIn("earliest_expiry", result)
+
+    def test_indexed_count_is_separate_when_issue_pagination_has_no_last(self):
+        fake = Fake()
+        fake.missing_last = True
+        result = c.census(fake, NOW)
+        self.assertNotIn("issues", result)
+        self.assertEqual(result["issues_indexed"], 11)
+        self.assertIn("issues_and_pulls", result["errors"])
 
     def test_no_false_zero_on_incomplete_pagination_or_search(self):
         fake = Fake()
@@ -176,10 +190,9 @@ class TestPublicIndex(unittest.TestCase):
                 return obj, link
 
         with tempfile.TemporaryDirectory() as temp:
-            for failure in ("drift", "run", "refs", "visibility"):
+            for failure in ("run", "refs", "visibility"):
                 fake = Broken()
                 fake.failure = failure
-                fake.drift = failure == "drift"
                 fake.private = failure == "visibility"
                 path = Path(temp, failure)
                 code, data, urgent = self.invoke(fake, "--index", path, "--urgent")
@@ -187,6 +200,84 @@ class TestPublicIndex(unittest.TestCase):
                 self.assertTrue(data["errors"])
                 self.assertFalse(path.exists())
                 self.assertEqual(urgent, [])
+
+    def test_changing_totals_refresh_and_deduplicate_the_head(self):
+        class Moving(Fake):
+            drift = True
+            first_reads = 0
+
+            def get(self, path, **params):
+                obj, link = super().get(path, **params)
+                if path.endswith("/artifacts"):
+                    if params["page"] == 1:
+                        self.first_reads += 1
+                        if self.first_reads == 2:
+                            obj["artifacts"][0]["id"] = 9999
+                            obj["artifacts"][0]["expires_at"] = c.utc(NOW)
+                    if params["page"] == 2:
+                        obj["total_count"] = 204
+                return obj, link
+
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp, "idx")
+            fake = Moving()
+            code, data, urgent = self.invoke(fake, "--index", path, "--urgent")
+            self.assertEqual(code, 0)
+            self.assertEqual(fake.first_reads, 2)
+            self.assertEqual(data["errors"]["artifact_pages"], 4)
+            self.assertEqual(data["artifacts_total_min"], 203)
+            self.assertEqual(data["artifacts_total_max"], 204)
+            self.assertEqual(data["artifacts_seen"], 203)
+            self.assertEqual(data["artifacts_observed_live"], 202)
+            self.assertEqual(data["artifacts_observed_live_bytes"], 2020)
+            self.assertEqual(data["artifacts_complete"], 0)
+            self.assertNotIn("artifacts", data)
+            self.assertIn("\t9999\t", urgent[1])
+            rows = (path / "expiry.tsv").read_text().splitlines()[1:]
+            self.assertEqual(len(rows), 202)
+            self.assertEqual(len({line.split("\t")[1] for line in rows}), 202)
+
+    @patch("census.time.sleep")
+    def test_one_transient_server_error_retried_within_budget(self, delay):
+        class Transient(Fake):
+            first = True
+
+            def get(self, path, **params):
+                if path.endswith("/artifacts") and params["page"] == 2 and self.first:
+                    self.first = False
+                    raise c.Gap(502)
+                return super().get(path, **params)
+
+        code, data, urgent = self.invoke(Transient(), "--urgent")
+        delay.assert_called_once_with(1)
+        self.assertEqual(code, 0)
+        self.assertEqual(data["artifacts_complete"], 1)
+        self.assertEqual(len(urgent), 9)
+
+    def test_only_interrupted_safe_pages_can_be_published(self):
+        class Interrupted(Fake):
+            def get(self, path, **params):
+                if path.endswith("/artifacts") and params["page"] == 2:
+                    raise c.Gap(self.error)
+                return super().get(path, **params)
+
+        with tempfile.TemporaryDirectory() as temp:
+            for error in (3, 429, 403, 404, 5):
+                fake = Interrupted()
+                fake.error = error
+                path = Path(temp, str(error))
+                code, data, urgent = self.invoke(fake, "--index", path, "--urgent")
+                self.assertEqual(data["errors"]["artifact_pages"], error)
+                if error in (3, 429):
+                    self.assertEqual(code, 0)
+                    self.assertEqual(data["artifacts_seen"], 103)
+                    self.assertEqual(data["artifacts_observed_live"], 102)
+                    self.assertEqual(len(urgent), 9)
+                    self.assertTrue(path.is_dir())
+                else:
+                    self.assertEqual(code, 1)
+                    self.assertEqual(urgent, [])
+                    self.assertFalse(path.exists())
 
     def test_empty_live_set_and_urgent_without_files(self):
         class Empty(Fake):
