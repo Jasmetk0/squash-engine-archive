@@ -89,7 +89,7 @@ class ClientTests(unittest.TestCase):
 
     def test_bounded_work_and_gaps(self):
         self.api.limit=2
-        self.api.net.open.side_effect=[Response([]),HTTPError("x",404,"",{},io.BytesIO())]
+        self.api.net.open.side_effect=[Response({"artifacts":[]}),HTTPError("x",404,"",{},io.BytesIO())]
         self.api.work()
         self.assertEqual(self.api.used,2)
         self.assertEqual(self.a.report()["gaps"],1)

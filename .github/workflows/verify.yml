@@ -29,7 +29,7 @@ jobs:
         shell: powershell
         run: .\windows\Test-Setup.ps1
       - name: Check public response fields without publishing payloads
-        if: github.event_name == 'push' && runner.os == 'Linux'
+        if: always() && github.event_name == 'push' && runner.os == 'Linux'
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: |

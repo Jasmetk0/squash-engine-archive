@@ -127,6 +127,11 @@ def _public(data):
     src = _mapping(data)
     if any(key in src for key in ("git", "metadata", "months", "families", "rescue")):
         raise ValueError("Expected census JSON, received an archive report")
+    observed = src.get("artifacts_complete") == 0
+    if observed:
+        src = dict(src, earliest_expiry=src.get("earliest_observed_expiry"))
+        for suffix in ("live_bytes","live","expired","expiring_24h","expiring_7d"):
+            src["artifacts_"+suffix] = src.get("artifacts_observed_"+suffix)
     cards = _cards([
         ("Commity", _number(src.get("commits_buuk")), "Větev buuk"),
         ("Pull requesty", _number(src.get("pulls")), "Otevřené i uzavřené"),
@@ -175,7 +180,8 @@ def _public(data):
     errors = src.get("errors")
     metrics = dict(src, error_count=len(errors) if isinstance(errors, dict) else None)
     details = "".join(_fields(name, metrics, keys) for name, keys in sets)
-    return cards + plots + info + f'<div class="grid">{details}</div>'
+    warning = ("<section><h2>Neúplný průchod</h2><p>Počty a objem artefaktů zahrnují pouze ověřené položky. Seznam se mohl během čtení změnit.</p></section>" if observed else "")
+    return warning + cards + plots + info + f'<div class="grid">{details}</div>'
 
 
 _FAMILIES = {
