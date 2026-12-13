@@ -3,7 +3,7 @@ on:
   push:
     branches: [buuk]
   pull_request:
-    branches: [buuk]
+    branches: [buuk, archive/foundation-v1]
 permissions:
   contents: read
 jobs:
@@ -27,7 +27,9 @@ jobs:
       - name: Validate Windows setup without activation
         if: runner.os == 'Windows'
         shell: powershell
-        run: .\windows\Test-Setup.ps1
+        run: |
+          .\windows\Test-Setup.ps1
+          .\windows\Test-Urgent.ps1
       - name: Check temporary public metadata replay without exposing payloads
         if: github.event_name == 'push' && runner.os == 'Linux'
         env:
