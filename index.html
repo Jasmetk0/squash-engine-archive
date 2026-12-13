@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="cs"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; script-src 'sha256-yFXCmi9SRDc3B32gMiQBBZLx1LPws/XI3r6qDC07tTY='; style-src 'sha256-ePBQF1+Pg+SQC1impkPfsBiqnveooF0Weu5iVhRq7ng='">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Inventura zdroje · Squash Engine</title><style>
+*{box-sizing:border-box}
+:root{--ink:#122f38;--accent:#116d62;--paper:#f4f4ef;--line:#dce1dc;--muted:#52666b}
+body{margin:0;color:var(--ink);font:16px/1.5 system-ui,sans-serif;background:var(--paper)}
+main,header>div{max-width:1120px;padding:0 24px;margin:auto}
+header{background:var(--ink);color:white;padding:28px 0 64px}
+.row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.brand{font-weight:680;letter-spacing:-.02em;display:inline-flex;align-items:center;gap:10px}
+.badge,.label{font-size:.77rem;letter-spacing:.1em;text-transform:uppercase;font-weight:700}
+.badge{color:#102f36;background:#baf3ce;border-radius:4px;padding:5px 10px}
+.public .badge{background:#ffcf99}
+h1{font-size:clamp(2rem,6vw,4.4rem);line-height:1.04;letter-spacing:-.055em;margin:42px 0 16px}
+h2{font-size:1.22rem;margin:0;letter-spacing:-.02em}
+p{margin:8px 0;color:var(--muted);max-width:78ch}
+header p{color:#d6e5e9}
+small,figcaption,.label{color:var(--muted)}
+main{margin-top:-36px;padding-bottom:24px}
+.cards,.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+.cards{grid-template-columns:repeat(4,minmax(0,1fr));margin-bottom:20px}
+article,section{background:white;border:1px solid var(--line);border-radius:14px;padding:22px}
+article{border-top:4px solid var(--accent)}
+article:last-child{border-top-color:#e48c58}
+strong{display:block;letter-spacing:-.045em;font-size:clamp(1.35rem,3vw,2rem);margin:8px 0}
+strong,dd,td,b{font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+main>section{margin-bottom:16px}
+.grid{margin-bottom:18px}
+dl{display:grid;grid-template-columns:1fr minmax(0,1fr);margin:12px 0 0}
+dt,dd{margin:0;padding:10px 0;border-top:1px solid var(--line)}
+dt{color:var(--muted);padding-right:10px}
+dd,td{font-weight:650;text-align:right}
+.scroll{overflow-x:auto}
+figure{margin:18px 0 0}
+figcaption{font-size:.9rem}
+.bars{display:flex;gap:4px;padding:12px 0 16px}
+.bar{display:flex;flex-direction:column;justify-content:end;align-items:center;gap:6px;flex:1 0 86px}
+.bar svg{height:150px;width:100%;max-width:52px;color:var(--accent)}
+.bar:hover svg{color:#ba5924}
+.bar b{font-size:.92rem}
+.bar span{font-size:.86rem;color:var(--muted);white-space:nowrap}
+.enhance{display:none}
+.js .switch{display:flex;gap:6px;flex-wrap:wrap;margin-top:16px}
+.js label{display:inline}
+button,input{font:inherit;border:1px solid #aebdba;color:var(--ink);background:white;
+  border-radius:8px;padding:7px 12px;max-width:100%}
+button{cursor:pointer}
+button[aria-pressed=true]{background:var(--accent);color:white;border-color:var(--accent)}
+:focus-visible{outline:3px solid #d87834;outline-offset:2px}
+table{width:100%;border-collapse:collapse;font-size:.95rem;margin:12px 0}
+th,td{padding:10px 6px;border-bottom:1px solid var(--line)}
+th{text-align:left;font-weight:500}
+thead th{color:var(--muted);font-size:.9rem;text-align:right}
+thead th:first-child{text-align:left}
+tbody tr:hover{background:#effaf3}
+footer{padding:14px 0;font-size:.88rem;color:var(--muted)}
+@media(max-width:850px){.cards{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:650px){.grid{grid-template-columns:1fr}main,header>div{padding-inline:13px}
+  article,section{padding:14px}.cards{gap:8px}.label{letter-spacing:.03em}body{font-size:15px}}
+@media print{.enhance,.js .switch,.js label{display:none}figure[hidden]{display:block}
+  header{background:white;color:var(--ink)}header p{color:var(--muted)}article,figure{break-inside:avoid}
+  .bars{flex-wrap:wrap}.scroll{overflow:visible}.bars svg{height:80px}}
+</style></head>
+<body class="public">
+<header><div>
+  <div class="row"><span class="brand">
+    <svg aria-hidden="true" width="30" height="30" viewBox="0 0 30 30">
+      <path d="M1 22l14 7 14-7M1 15l14 7 14-7M1 8l14 7 14-7L15 1z"
+            stroke="#baf3ce" stroke-width="2" fill="none"/></svg>
+    Squash Engine · Archive 1.0</span><span class="badge">Veřejná inventura</span></div>
+  <h1>Inventura zdroje</h1><p>Počty hlášené rozhraním GitHub API. Inventura sama neukládá soubory, komentáře, logy ani artefakty.</p>
+  <p>Pomlčka označuje neznámou hodnotu. Nula je naměřený počet.</p>
+</div></header>
+<main><div class="cards"><article><div class="label">Commity</div><strong>14 557</strong><small>Větev buuk</small></article><article><div class="label">Pull requesty</div><strong>2 149</strong><small>Otevřené i uzavřené</small></article><article><div class="label">Běhy Actions</div><strong>36 430</strong><small>Včetně neúspěšných</small></article><article><div class="label">Živé artefakty</div><strong><span title="128 408 106 072 B">119,59 GiB</span></strong><small>Objem před expirací</small></article></div><section class="chart"><h2>Artefakty a pull requesty</h2><p>Časová okna se překrývají. Mezi uzavřenými PR jsou i ty sloučené.</p><div class="switch enhance"><button type="button" aria-pressed="false">Artefakty</button><button type="button" aria-pressed="false">Pull requesty</button></div><figure><figcaption>Artefakty</figcaption>
+        <div class="bars scroll" tabindex="0" aria-label="Artefakty"><div class="bar"><b>8 853</b><svg aria-hidden="true" viewBox="0 0 24 100" preserveAspectRatio="none"><rect width="24" rx="1" y="0.000" height="100.0" fill="currentColor"/></svg><span>Živé</span></div><div class="bar"><b>155</b><svg aria-hidden="true" viewBox="0 0 24 100" preserveAspectRatio="none"><rect width="24" rx="1" y="98.249" height="1.751" fill="currentColor"/></svg><span>Do 24 hodin</span></div><div class="bar"><b>1 956</b><svg aria-hidden="true" viewBox="0 0 24 100" preserveAspectRatio="none"><rect width="24" rx="1" y="77.906" height="22.094" fill="currentColor"/></svg><span>Do 7 dnů</span></div><div class="bar"><b>0</b><svg aria-hidden="true" viewBox="0 0 24 100" preserveAspectRatio="none"><path d="M2 99h20" stroke="currentColor"/></svg><span>Prošlé</span></div></div></figure><figure><figcaption>Pull requesty</figcaption>
+        <div class="bars scroll" tabindex="0" aria-label="Pull requesty"><div class="bar"><b>210</b><svg aria-hidden="true" viewBox="0 0 24 100" preserveAspectRatio="none"><rect width="24" rx="1" y="89.170" height="10.83" fill="currentColor"/></svg><span>Otevřené</span></div><div class="bar"><b>1 939</b><svg aria-hidden="true" viewBox="0 0 24 100" preserveAspectRatio="none"><rect width="24" rx="1" y="0.000" height="100.0" fill="currentColor"/></svg><span>Uzavřené</span></div><div class="bar"><b>1 795</b><svg aria-hidden="true" viewBox="0 0 24 100" preserveAspectRatio="none"><rect width="24" rx="1" y="7.427" height="92.573" fill="currentColor"/></svg><span>Sloučené v indexu</span></div></div></figure></section><section><h2>Stav zdroje</h2><dl><dt>Čas inventury</dt><dd>13. 12. 2026 · 20:01:21 UTC</dd><dt>Založení repozitáře</dt><dd>29. 03. 2026 · 11:41:36 UTC</dd><dt>Nejbližší expirace artefaktu</dt><dd>13. 12. 2026 · 22:04:10 UTC</dd><dt>Commit na buuk</dt><dd><code>8b3d82421865dd508b99688b03926dd210caa303</code></dd></dl></section><div class="grid"><section><h2>Git</h2><dl><dt>Velikost repozitáře dle API (KiB)</dt><dd>58 538</dd><dt>Větve</dt><dd>2 320</dd><dt>Tagy</dt><dd>0</dd><dt>Reference</dt><dd>4 679</dd><dt>Reference PR · head</dt><dd>2 149</dd><dt>Reference PR · merge</dt><dd>210</dd></dl></section><section><h2>Spolupráce</h2><dl><dt>Issues bez PR</dt><dd>—</dd><dt>Komentáře u Issues a PR</dt><dd>258</dd><dt>Komentáře k revizím PR</dt><dd>823</dd><dt>Komentáře u commitů</dt><dd>0</dd><dt>Milníky</dt><dd>0</dd><dt>Štítky</dt><dd>11</dd><dt>Vydání</dt><dd>0</dd></dl></section><section><h2>GitHub Actions</h2><dl><dt>Workflow</dt><dd>296</dd><dt>Běhy</dt><dd>36 430</dd><dt>Artefakty dle API</dt><dd>8 853</dd><dt>Prohlédnuté artefakty</dt><dd>8 853</dd><dt>Živé artefakty</dt><dd>8 853</dd><dt>Objem živých artefaktů</dt><dd><span title="128 408 106 072 B">119,59 GiB</span></dd></dl></section><section><h2>Průběh inventury</h2><dl><dt>Požadavky na API</dt><dd>105</dd><dt>Objem odpovědí</dt><dd><span title="7 004 252 B">6,68 MiB</span></dd><dt>Hlášené chyby inventury</dt><dd>1</dd></dl></section></div><section class="chart"><h2>Projekt po měsících</h2><p>Čas se řídí UTC. Sloučení patří do měsíce, ve kterém se skutečně uskutečnilo.</p><div class="switch enhance"><button type="button" aria-pressed="false">Otevření PR</button><button type="button" aria-pressed="false">Sloučení PR</button><button type="button" aria-pressed="false">Nové Issues</button></div><figure><figcaption>Otevření PR</figcaption>
+        <div class="bars scroll" tabindex="0" aria-label="Otevření PR"><div class="bar"><b>50</b><svg aria-hidden="true" viewBox="0 0 24 100" preserveAspectRatio="none"><rect width="24" rx="1" y="91.987" height="8.013" fill="currentColor"/></svg><span>2026-03</span></div><div class="bar"><b>47</b><svg aria-hidden="true" viewBox="0 0 24 100" preserveAspectRatio="none"><rect width="24" rx="1" y="92.468" height="7.532" fill="currentColor"/></svg><span>2026-04</span></div><div class="bar"><b>305</b><svg aria-hidden="true" viewBox="0 0 24 100" preserveAspectRatio="none"><rect width="24" rx="1" y="51.122" height="48.878" fill="currentColor"/></svg><span>2026-05</span></div><div class="bar"><b>170</b><svg aria-hidden="true" viewBox="0 0 24 100" preserveAspectRatio="none"><rect width="24" rx="1" y="72.756" height="27.244" fill="currentColor"/></svg><span>2026-06</span></div><div class="bar"><b>64</b><svg aria-hidden="true" viewBox="0 0 24 100" preserveAspectRatio="none"><rect width="24" rx="1" y="89.744" height="10.256" fill="currentColor"/></svg><span>2026-07</span></div><div class="bar"><b>42</b><svg aria-hidden="true" viewBox="0 0 24 100" preserveAspectRatio="none"><rect width="24" rx="1" y="93.269" height="6.731" fill="currentColor"/></svg><span>2026-08</span></div><div class="bar"><b>398</b><svg aria-hidden="true" viewBox="0 0 24 100" preserveAspectRatio="none"><rect width="24" rx="1" y="36.218" height="63.782" fill="currentColor"/></svg><span>2026-09</span></div><div class="bar"><b>624</b><svg aria-hidden="true" viewBox="0 0 24 100" preserveAspectRatio="none"><rect width="24" rx="1" y="0.000" height="100.0" fill="currentColor"/></svg><span>2026-10</span></div><div class="bar"><b>243</b><svg aria-hidden="true" viewBox="0 0 24 100" preserveAspectRatio="none"><rect width="24" rx="1" y="61.058" height="38.942" fill="currentColor"/></svg><span>2026-11</span></div><div class="bar"><b>206</b><svg aria-hidden="true" viewBox="0 0 24 100" preserveAspectRatio="none"><rect width="24" rx="1" y="66.987" height="33.013" fill="currentColor"/></svg><span>2026-12</span></div></div></figure><figure><figcaption>Sloučení PR</figcaption>
+        <div class="bars scroll" tabindex="0" aria-label="Sloučení PR"><div class="bar"><b>49</b><svg aria-hidden="true" viewBox="0 0 24 100" preserveAspectRatio="none"><rect width="24" rx="1" y="90.909" height="9.091" fill="currentColor"/></svg><span>2026-03</span></div><div class="bar"><b>47</b><svg aria-hidden="true" viewBox="0 0 24 100" preserveAspectRatio="none"><rect width="24" rx="1" y="91.280" height="8.72" fill="currentColor"/></svg><span>2026-04</span></div><div class="bar"><b>302</b><svg aria-hidden="true" viewBox="0 0 24 100" preserveAspectRatio="none"><rect width="24" rx="1" y="43.970" height="56.03" fill="currentColor"/></svg><span>2026-05</span></div><div class="bar"><b>170</b><svg aria-hidden="true" viewBox="0 0 24 100" preserveAspectRatio="none"><rect width="24" rx="1" y="68.460" height="31.54" fill="currentColor"/></svg><span>2026-06</span></div><div class="bar"><b>64</b><svg aria-hidden="true" viewBox="0 0 24 100" preserveAspectRatio="none"><rect width="24" rx="1" y="88.126" height="11.874" fill="currentColor"/></svg><span>2026-07</span></div><div class="bar"><b>40</b><svg aria-hidden="true" viewBox="0 0 24 100" preserveAspectRatio="none"><rect width="24" rx="1" y="92.579" height="7.421" fill="currentColor"/></svg><span>2026-08</span></div><div class="bar"><b>361</b><svg aria-hidden="true" viewBox="0 0 24 100" preserveAspectRatio="none"><rect width="24" rx="1" y="33.024" height="66.976" fill="currentColor"/></svg><span>2026-09</span></div><div class="bar"><b>539</b><svg aria-hidden="true" viewBox="0 0 24 100" preserveAspectRatio="none"><rect width="24" rx="1" y="0.000" height="100.0" fill="currentColor"/></svg><span>2026-10</span></div><div class="bar"><b>173</b><svg aria-hidden="true" viewBox="0 0 24 100" preserveAspectRatio="none"><rect width="24" rx="1" y="67.904" height="32.096" fill="currentColor"/></svg><span>2026-11</span></div><div class="bar"><b>50</b><svg aria-hidden="true" viewBox="0 0 24 100" preserveAspectRatio="none"><rect width="24" rx="1" y="90.724" height="9.276" fill="currentColor"/></svg><span>2026-12</span></div></div></figure><figure><figcaption>Nové Issues</figcaption>
+        <div class="bars scroll" tabindex="0" aria-label="Nové Issues"><div class="bar"><b>0</b><svg aria-hidden="true" viewBox="0 0 24 100" preserveAspectRatio="none"><path d="M2 99h20" stroke="currentColor"/></svg><span>2026-03</span></div><div class="bar"><b>0</b><svg aria-hidden="true" viewBox="0 0 24 100" preserveAspectRatio="none"><path d="M2 99h20" stroke="currentColor"/></svg><span>2026-04</span></div><div class="bar"><b>0</b><svg aria-hidden="true" viewBox="0 0 24 100" preserveAspectRatio="none"><path d="M2 99h20" stroke="currentColor"/></svg><span>2026-05</span></div><div class="bar"><b>0</b><svg aria-hidden="true" viewBox="0 0 24 100" preserveAspectRatio="none"><path d="M2 99h20" stroke="currentColor"/></svg><span>2026-06</span></div><div class="bar"><b>0</b><svg aria-hidden="true" viewBox="0 0 24 100" preserveAspectRatio="none"><path d="M2 99h20" stroke="currentColor"/></svg><span>2026-07</span></div><div class="bar"><b>1</b><svg aria-hidden="true" viewBox="0 0 24 100" preserveAspectRatio="none"><rect width="24" rx="1" y="90.000" height="10.0" fill="currentColor"/></svg><span>2026-08</span></div><div class="bar"><b>0</b><svg aria-hidden="true" viewBox="0 0 24 100" preserveAspectRatio="none"><path d="M2 99h20" stroke="currentColor"/></svg><span>2026-09</span></div><div class="bar"><b>4</b><svg aria-hidden="true" viewBox="0 0 24 100" preserveAspectRatio="none"><rect width="24" rx="1" y="60.000" height="40.0" fill="currentColor"/></svg><span>2026-10</span></div><div class="bar"><b>10</b><svg aria-hidden="true" viewBox="0 0 24 100" preserveAspectRatio="none"><rect width="24" rx="1" y="0.000" height="100.0" fill="currentColor"/></svg><span>2026-11</span></div><div class="bar"><b>8</b><svg aria-hidden="true" viewBox="0 0 24 100" preserveAspectRatio="none"><rect width="24" rx="1" y="20.000" height="80.0" fill="currentColor"/></svg><span>2026-12</span></div></div></figure></section><div class="grid"><section><h2>Všechny dostupné Git reference</h2><dl><dt>Unikátní commity</dt><dd>20 652</dd><dt>Kořeny historie</dt><dd>1</dd><dt>Commity s více rodiči</dt><dd>2 155</dd><dt>Git objekty</dt><dd>149 940</dd><dt>Velikost zkušební zálohy</dt><dd><span title="58 985 062 B">56,25 MiB</span></dd></dl></section><section><h2>Časová osa</h2><dl><dt>Issues</dt><dd>23</dd><dt>PR</dt><dd>2 149</dd><dt>Sloučené PR</dt><dd>1 795</dd><dt>Koncepty</dt><dd>298</dd><dt>Sloučení s neznámým SHA</dt><dd>1 795</dd><dt>Neobsazená čísla</dt><dd>0</dd></dl></section></div><footer>Squash Engine Archive · Tento přehled funguje offline.</footer></main>
+<script>
+'use strict';
+document.querySelectorAll('.chart').forEach(chart => {
+  const tabs = chart.querySelectorAll('button'), figures = chart.querySelectorAll('figure');
+  function select(index) {
+    tabs.forEach((tab, i) => tab.setAttribute('aria-pressed', String(i === index)));
+    figures.forEach((figure, i) => {figure.hidden = i !== index;});
+    const bars = figures[index].querySelector('.bars');
+    bars.scrollLeft = bars.scrollWidth;
+  }
+  tabs.forEach((tab, i) => tab.addEventListener('click', () => select(i)));
+  select(0);
+});
+document.querySelectorAll('.search').forEach(section => {
+  const input = section.querySelector('input'), rows = section.querySelectorAll('tbody tr');
+  const status = section.querySelector('[role=status]');
+  const fold = value => value.normalize('NFD').replace(/[\u0300-\u036f\s]/g,'').toLowerCase();
+  input.addEventListener('input', () => {
+    let count = 0;
+    rows.forEach(row => {
+      row.hidden = !fold(row.textContent).includes(fold(input.value));
+      if (!row.hidden) count++;
+    });
+    status.textContent = 'Zobrazeno ' + count + ' z ' + rows.length;
+  });
+});
+document.documentElement.classList.add('js');
+</script></body></html>
