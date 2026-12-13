@@ -1,6 +1,6 @@
 # Squash Engine · Veřejná historie
 
-Celý seznam Actions byl procházen od 2026-12-13T20:54:01Z do 2026-12-13T21:06:01Z. Pozorováno 36481 různých ID, API při závěrečné kontrole hlásilo 36481. Zachováno 36481 ID včetně dřívějších záznamů. Seznam se může během čtení měnit.
+Přírůstkové čtení od 2026-12-13T22:36:18Z do 2026-12-13T22:36:30Z zachytilo 400 různých ID z čela přehledu. API nakonec hlásilo 36671 běhů. Všechny dosavadní identity byly zachovány. Celkem máme 36671 ID. Shoda počtů neprokazuje totožnost všech položek. Objem JSON vyjadřuje délku po normalizaci.
 
 Ostatní kategorie patří k inventuře z 2026-12-13T20:06:46Z. Časy a rozsah uvádějí [metriky](metrics.json) a [inventurní záznam](census.json).
 
