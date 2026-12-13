@@ -36,7 +36,7 @@ def manifest(out):
     return size + (out/"SHA256SUMS").stat().st_size
 
 
-def html(data, counts, graph):
+def html(data, counts, graph, deadlines=(), runstats=None):
     body=dashboard._public(data)
     ordered=sorted(counts["months"].items())
     if not all(re.fullmatch(r"[0-9]{4}-[0-9]{2}", month) for month,_ in ordered):
@@ -52,7 +52,13 @@ def html(data, counts, graph):
     stats=dashboard._fields("Časová osa",counts["totals"],[
         ("issues","Issues"),("pulls","PR"),("merged","Sloučené PR"),("drafts","Koncepty"),("missing_merge_sha","Sloučení s neznámým SHA"),
         ("number_holes","Neobsazená čísla")])
-    return dashboard._page(body + plots + '<div class="grid">' + graph_panel+stats+'</div>', True)
+    upcoming=dashboard._table("Nejbližší expirace v UTC",["Datum a čas","ID artefaktu","Bajty","ID běhu"],
+        [(census.utc(census.timestamp(date)),census.number(ident),census.number(size),census.number(run))
+         for date,ident,size,run in sorted(deadlines)[:30]])
+    progress=dashboard._fields("Archivace stavů Actions",runstats or {},[
+        ("row_count","Zachycená ID běhů"),("observed","Pozorováno nyní"),("changed","Změněné běhy"),
+        ("unknown_min","Nejméně chybějících ID"),("failures","Chyby čtení")])
+    return dashboard._page(body + plots + progress + upcoming + '<div class="grid">' + graph_panel+stats+'</div>', True)
 
 
 def build(out):
@@ -65,13 +71,13 @@ def build(out):
     print(index.expiry_tsv(limit=8),flush=True)
     index.write(out)
     (out/"census.json").write_text(json.dumps(data,sort_keys=True)+"\n", encoding="ascii")
-    client.limit=min(client.limit+70,230) if client.token else client.limit
+    client.limit=min(client.limit+115,275) if client.token else client.limit
     client.deadline=time.monotonic()+240
     counts=timeline.export(client,out/"timeline.tsv")
     if timeline.aggregate(out/"timeline.tsv")!=counts:
         raise ValueError("timeline round trip")
     print(json.dumps(counts["totals"]),flush=True)
-    client.deadline=time.monotonic()+240
+    client.deadline=time.monotonic()+320
     previous=out.parent/"previous.tsv"
     if not previous.exists():
         previous=None
@@ -87,12 +93,14 @@ def build(out):
         if graph["commit_count"]!=info["commits"]:
             raise ValueError("commit count mismatch")
         graph.update({k:info[k] for k in ("objects","refs","bundle_bytes")})
+    client.deadline=time.monotonic()+30
     timeline.verify_source(client)
     metrics=dict(graph=graph, timeline=counts, runs=runstats,
+                 merge_requests=getattr(client,"merge_requests",0),merge_matches=getattr(client,"merge_matches",0),
                  lifecycle_differences=getattr(client,"lifecycle_differences",0), requests=client.requests, response_bytes=client.response_bytes,
                  finished_at=census.utc(datetime.now(timezone.utc)))
     (out/"metrics.json").write_text(json.dumps(metrics,sort_keys=True)+"\n",encoding="ascii")
-    (out/"index.html").write_text(html(data,counts,graph),encoding="utf-8")
+    (out/"index.html").write_text(html(data,counts,graph,index.deadlines,runstats),encoding="utf-8")
     (out/"README.md").write_text(
         "# Squash Engine · Veřejná historie\n\n"
         f"Pozorování začalo {data['at']}. Každý commit této větve je samostatný snímek.\n\n"

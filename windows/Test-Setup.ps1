@@ -45,6 +45,9 @@ if ($sync.Arguments -notlike '*sync --root "*\vault" --requests 750 --max-mib 10
     $sync.EnvironmentVariables.ContainsKey('SEA_TOKEN') -or $sync.EnvironmentVariables.ContainsKey('GITHUB_TOKEN')) {
     throw 'Unsafe collector command or environment.'
 }
+$custom = New-ArchiveProcess $sample 'C:\Python\python.exe' 'C:\Git\git.exe' sync $true 3072
+if ($custom.Arguments -notlike '*--max-mib 3072') { throw 'Incorrect byte budget.' }
+Assert-Rejected { New-ArchiveProcess $sample 'C:\Python\python.exe' 'C:\Git\git.exe' sync $true -1 }
 # Build CIM objects only. No registration or task execution.
 $task = New-ArchiveSchedule $sample
 if (@($task.Triggers).Count -ne 2 -or !$task.Settings.StartWhenAvailable -or

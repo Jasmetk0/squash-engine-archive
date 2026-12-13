@@ -17,6 +17,7 @@ import tempfile
 import time
 from urllib.parse import parse_qs, urlsplit
 
+import merges
 from census import BASE, REPO, Client, Gap, check, count, number, timestamp
 
 HEADER = "number\tkind\tstate\tdraft\tcreated_at\tclosed_at\tmerged_at\tmerge_sha\thead_sha\tcomments\n"
@@ -176,6 +177,7 @@ def collect(client):
                         digest(pull.get("merge_commit_sha")) if merged != MISSING else MISSING,
                         digest(head["sha"]), issue.comments)
     check(not pending, 4)
+    merges.complete(client,rows)
     verify_source(client)
     return [rows[key] for key in sorted(rows)]
 

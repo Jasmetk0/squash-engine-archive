@@ -25,7 +25,7 @@ try {
         }
     }
     $credential = if ($config.authenticated) { "$base\credential.dpapi" } else { '' }
-    $sync = New-ArchiveProcess $base $config.python $config.git 'sync' $config.authenticated
+    $sync = New-ArchiveProcess $base $config.python $config.git 'sync' $config.authenticated $config.maxMiB
     $syncCode = Invoke-ArchiveProcess $sync $credential
     $verify = New-ArchiveProcess $base $config.python $config.git 'verify' $false
     $verifyCode = Invoke-ArchiveProcess $verify ''

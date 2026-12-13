@@ -58,3 +58,9 @@ class Local(unittest.TestCase):
     def test_private_cli_rejects_empty_restore(self):
         with self.assertRaises(ValueError):
             archive.verify(self.root)
+
+    def test_missing_component_rejected_before_refresh(self):
+        (self.root/"latest.json").write_text('{"metadata":{"pages":5}}')
+        with self.assertRaises(ValueError):
+            archive.sync(self.root,None,30,0)
+        self.assertFalse((self.root/"metadata").exists())

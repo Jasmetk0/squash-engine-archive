@@ -311,6 +311,12 @@ def census(client, now=None, *, index=None):
         check(info["id"] == 1195215286 and info["full_name"] == REPO
               and info["private"] is False and info["visibility"] == "public", 5)
         out.update(created_at=utc(timestamp(info["created_at"])), size_kib=number(info["size"]))
+        for key in ("has_wiki","has_projects","has_discussions","has_issues","has_pages","has_downloads"):
+            if type(info.get(key)) is bool:
+                out[key]=int(info[key])
+        for key in ("forks_count","network_count","open_issues_count"):
+            if key in info:
+                out[key]=number(info[key])
 
     def indexed(query):
         data, _ = client.get("/search/issues", q=f"repo:{REPO} {query}", per_page=1)

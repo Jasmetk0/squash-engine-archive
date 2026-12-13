@@ -113,7 +113,7 @@ function Assert-ArchiveTree([string]$Path) {
     }
 }
 
-function New-ArchiveProcess([string]$Base, [string]$Python, [string]$Git, [ValidateSet('sync','verify')]$Operation, [bool]$Authenticated) {
+function New-ArchiveProcess([string]$Base, [string]$Python, [string]$Git, [ValidateSet('sync','verify')]$Operation, [bool]$Authenticated, [ValidateRange(0,65536)][int]$MaxMiB = 1024) {
     Assert-ArchivePath $Base
     $start = [Diagnostics.ProcessStartInfo]::new()
     $start.UseShellExecute = $false
@@ -125,7 +125,7 @@ function New-ArchiveProcess([string]$Base, [string]$Python, [string]$Git, [Valid
     $start.Arguments = '-E -s -S -B -X utf8 archive.py ' + $Operation + ' --root "' + $Base + '\vault"'
     if ($Operation -eq 'sync') {
         $limit = if ($Authenticated) { 750 } else { 45 }
-        $start.Arguments += " --requests $limit --max-mib 1024"
+        $start.Arguments += " --requests $limit --max-mib $MaxMiB"
     }
     $child = $start.EnvironmentVariables
     $child.Clear()

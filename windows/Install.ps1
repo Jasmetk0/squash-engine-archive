@@ -1,6 +1,6 @@
 #requires -Version 5.1
 [CmdletBinding()]
-param([switch]$Activate, [switch]$WithToken)
+param([switch]$Activate, [switch]$WithToken, [ValidateRange(0,65536)][int]$MaxMiB = 1024)
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 if (!$Activate) {
@@ -59,6 +59,7 @@ $config = @{
     python = $python
     git = $git
     authenticated = [bool]$WithToken
+    maxMiB = $MaxMiB
 }
 [IO.File]::WriteAllText("$base\config.json", ($config | ConvertTo-Json -Depth 4))
 

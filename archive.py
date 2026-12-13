@@ -67,7 +67,25 @@ def lock(root):
             yield
 
 
+def check_components(root):
+    # A missing entire store must not be silently initialized as a fresh archive.
+    latest=root/"latest.json"
+    if not latest.is_file():
+        return
+    report=json.loads(latest.read_bytes())
+    for name in ("git","metadata","rescue"):
+        if name in report:
+            ledger.require((root/name).is_dir())
+    if report.get("metadata",{}).get("pages",0):
+        ledger.require((root/"metadata"/"HEAD").is_file())
+    if "git" in report:
+        ledger.require((root/"git"/"TIP").is_file())
+    if "rescue" in report:
+        ledger.require((root/"rescue"/"HEAD").is_file())
+
+
 def sync(root, token, requests, max_mib):
+    check_components(root)
     ledger.require(1<=requests<=4000 and 0<=max_mib<=65536)
     ledger.require(shutil.disk_usage(root).free>(max_mib+2048)*1024**2)
     result={"paused":False,"failures":[]}
@@ -115,6 +133,7 @@ def sync(root, token, requests, max_mib):
 
 
 def verify(root, replace=False):
+    check_components(root)
     data={}
     if (root/"metadata").is_dir():
         data.update(ledger.rebuild(root,replace))

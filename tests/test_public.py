@@ -27,6 +27,14 @@ class Projection(unittest.TestCase):
         with self.assertRaises(ValueError):
             public.html({},dict(months={"<bad>":{}},totals={}),{})
 
+    def test_expiry_fields_are_typed(self):
+        import census
+        counts=dict(months={"2026-01":{"pulls":2}},totals={})
+        html=public.html(dict(),counts,{},[("2026-12-13T23:59:00Z",5,1024,314)])
+        self.assertIn("2026-12-13T23:59:00Z",html)
+        with self.assertRaises(census.Gap):
+            public.html({},counts,{},[("<untrusted>",1,2,3)])
+
     def test_compact_answers_and_damaged_snapshot(self):
         import lookup
         out=Path(self.enterContext(tempfile.TemporaryDirectory()))

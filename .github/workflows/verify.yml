@@ -28,3 +28,8 @@ jobs:
         if: runner.os == 'Windows'
         shell: powershell
         run: .\windows\Test-Setup.ps1
+      - name: Check temporary public metadata replay without exposing payloads
+        if: github.event_name == 'push' && runner.os == 'Linux'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python probe.py
