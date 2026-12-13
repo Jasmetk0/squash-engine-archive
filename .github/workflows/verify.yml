@@ -1,14 +1,14 @@
 name: Verify archive
 on:
   push:
-    branches: [archive/foundation-v1, buuk]
+    branches: [buuk]
   pull_request:
     branches: [buuk]
 permissions:
   contents: read
 jobs:
   verify:
-    if: github.repository == 'Jasmetk0/squash-engine-archive' && (github.event_name != 'pull_request' || github.head_ref != 'archive/foundation-v1' || github.event.pull_request.head.repo.full_name != github.repository)
+    if: github.repository == 'Jasmetk0/squash-engine-archive'
     strategy:
       fail-fast: false
       matrix:
@@ -33,3 +33,14 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: python probe.py
+      - name: Replay a committed public snapshot without checking out its contents
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          url=https://github.com/Jasmetk0/squash-engine-archive.git
+          git -c http.followRedirects=false fetch --depth=1 --no-tags "$url" refs/heads/history
+          mkdir "$RUNNER_TEMP/receipt"
+          for name in SHA256SUMS refs.tsv runs.tsv timeline.tsv expiry.tsv commits.tsv census.json metrics.json index.html README.md; do
+            git show "FETCH_HEAD:$name" > "$RUNNER_TEMP/receipt/$name"
+          done
+          python audit_public.py "$RUNNER_TEMP/receipt"

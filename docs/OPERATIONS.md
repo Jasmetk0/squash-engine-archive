@@ -13,13 +13,14 @@ Vyžaduje se Python 3.11+ a aktuální Git. Standardní knihovna stačí. V dův
 ~~~sh
 git fetch origin history
 git worktree add --detach ../sea-history origin/history
+python audit_public.py ../sea-history
 python lookup.py ../sea-history --number 2088
 python lookup.py ../sea-history --commit 8b3d824
 python lookup.py ../sea-history --due 5
 python -m unittest discover -s tests -v
 ~~~
 
-Dotaz vrátí jen malý JSON. U PR najde veřejné časové značky a SHA, u commitu jeho rodiče, u expirací nejbližší pozorované termíny v UTC. Nejednoznačná předpona SHA se odmítá. Ověř vždy čas inventury. Prázdná odpověď platí pro tento snímek. Celou větev lze ověřit v jejím kořeni pomocí následujícího příkazu.
+Příkaz audit_public.py zkontroluje kontrolní součty, vazby rodičů, dosažitelnost z buuk, počty, integritu identifikátorů a velikost expirací. Rozdíly mezi jednotlivými okamžiky snímání uvádí zvlášť. Dotaz lookup.py vrátí jen malý JSON. U PR najde veřejné časové značky a SHA, u commitu jeho rodiče, u expirací nejbližší pozorované termíny v UTC. Nejednoznačná předpona SHA se odmítá. Ověř vždy čas inventury. Prázdná odpověď platí pro tento snímek. Celou větev lze ověřit v jejím kořeni pomocí následujícího příkazu.
 
 ~~~sh
 sha256sum --strict -c SHA256SUMS

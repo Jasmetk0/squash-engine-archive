@@ -15,3 +15,15 @@ class Boundary(unittest.TestCase):
         self.assertIn("github.repository == 'Jasmetk0/squash-engine-archive'", workflow)
         for forbidden in ("pull_request_target", "contents: write", "upload-artifact", "self-hosted", "secrets."):
             self.assertNotIn(forbidden, workflow)
+
+    def test_only_default_branch_can_publish_to_archive_history(self):
+        workflow=Path(".github/workflows/history.yml").read_text()
+        self.assertIn("github.ref == 'refs/heads/buuk'",workflow)
+        self.assertIn("github.repository == 'Jasmetk0/squash-engine-archive'",workflow)
+        self.assertIn('git push "$url" "$next:refs/heads/history"',workflow)
+        self.assertIn('python3 audit_public.py',workflow)
+        for forbidden in ("pull_request", "  push:", "squash-tour-beta", "upload-artifact",
+                          "self-hosted", "secrets.", "git push --force", "git push -f"):
+            self.assertNotIn(forbidden,workflow)
+        urls=[line.strip() for line in workflow.splitlines() if line.strip().startswith("url=")]
+        self.assertEqual(urls,["url=https://github.com/Jasmetk0/squash-engine-archive.git"]*2)
