@@ -9,20 +9,30 @@ permissions:
 jobs:
   verify:
     if: github.repository == 'Jasmetk0/squash-engine-archive' && (github.event_name != 'pull_request' || github.head_ref != 'archive/foundation-v1' || github.event.pull_request.head.repo.full_name != github.repository)
-    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2022]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 12
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
-      - run: |
-          python3 --version
-          git --version
-          python3 -m unittest discover -s tests -v
-      - name: Observe public counts only
-        if: github.event_name == 'push'
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
+      - shell: bash
         run: |
-          python3 census.py --output "$RUNNER_TEMP/census.json"
-          python3 dashboard.py --census "$RUNNER_TEMP/census.json" --output "$RUNNER_TEMP/preview.html"
+          python --version
+          git --version
+          python -m unittest discover -s tests -v
+      - name: Check real public Git inventory and offline restore on disposable disk
+        if: github.event_name == 'push' && runner.os == 'Linux'
+        shell: bash
+        run: |
+          python - <<'PY'
+          import json, tempfile, pathlib, vaultgit
+          with tempfile.TemporaryDirectory() as d:
+              root = pathlib.Path(d)
+              info = vaultgit.capture(root)
+              assert info == vaultgit.restore(root, root / "trial.git")
+              print(json.dumps({k:v for k,v in info.items() if type(v) is int}))
+          PY
