@@ -1,6 +1,6 @@
 #requires -Version 5.1
 [CmdletBinding()]
-param([switch]$Activate, [switch]$WithToken, [ValidateRange(0,65536)][int]$MaxMiB = 1024)
+param([switch]$Activate, [switch]$WithToken, [ValidateRange(0,65536)][int]$MaxMiB = 65536)
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 if (!$Activate) {

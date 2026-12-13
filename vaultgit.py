@@ -276,7 +276,9 @@ def _replay(repo, entries, *, restore=False):
             bundle = str(folder / "objects.bundle")
             _git(repo, "bundle", "verify", bundle)
             _git(repo, "bundle", "unbundle", bundle)
-        added = set(record["refs"].values()) - pins
+        recovered = record.get("recovered", [])
+        _check(all(re.fullmatch(r"[a-f0-9]{40}", oid) for oid in recovered))
+        added = (set(record["refs"].values()) | set(recovered)) - pins
         _install(repo, {PIN + oid: oid for oid in added})
         pins.update(added)
     if restore:
@@ -322,8 +324,54 @@ def _bundle(repo, path, refs, known, pins):
     return _sha(path)
 
 
-def capture(root: Path) -> dict:
+def _present(repo, candidates):
+    if not candidates:
+        return set()
+    raw = _git(repo, "cat-file", "--batch-check=%(objectname) %(objecttype)",
+               data="".join(oid + "\n" for oid in candidates).encode("ascii"))
+    lines = raw.decode("ascii").splitlines()
+    _check(len(lines) == len(candidates))
+    return {oid for oid, row in zip(candidates, lines) if row == oid + " commit"}
+
+
+def _recover(repo, targets, limit):
+    # Fetch only public, already observed commit IDs. No source refs are modified.
+    initial = _present(repo, targets)
+    found = initial.copy()
+    requests = 0
+
+    def attempt(batch):
+        nonlocal requests
+        batch = [oid for oid in batch if oid not in found]
+        if not batch or requests >= limit:
+            return
+        requests += 1
+        try:
+            _git(repo, "fetch", "--quiet", "--atomic", "--no-tags",
+                 "--no-recurse-submodules", "--no-write-fetch-head",
+                 URL, *batch, protocol="https", timeout=180)
+        except VaultError:
+            # One missing SHA can reject the entire batch. Isolate that case.
+            if len(batch) > 1:
+                mid = len(batch) // 2
+                attempt(batch[:mid])
+                attempt(batch[mid:])
+        found.update(_present(repo, targets))
+
+    pending = [oid for oid in targets if oid not in found]
+    for start in range(0, len(pending), 24):
+        attempt(pending[start:start+24])
+        if requests >= limit or len(found) == len(targets):
+            break
+    return sorted(found - initial), sorted(set(targets) - found), requests
+
+
+def capture(root: Path, *, candidates=(), limit=32) -> dict:
     """Refresh anonymous public refs. Never push, checkout, or execute source."""
+    targets = list(dict.fromkeys(candidates))
+    _check(0 <= limit <= 100 and all(re.fullmatch(r"[0-9a-f]{40}", oid)
+                                   and oid != "0"*40 for oid in targets))
+    fingerprint = hashlib.sha256("".join(sorted(targets)).encode("ascii")).hexdigest()
     with _locked(root, create=True) as path, TemporaryDirectory(
             dir=path, prefix=".pending-") as work:
         entries = _history(path)
@@ -333,7 +381,12 @@ def capture(root: Path) -> dict:
         if entries:
             previous = entries[-1][1]
             if (refs, head) == (previous["refs"], previous["head"]):
-                return _summary(entries)
+                if not targets:
+                    return _summary(entries)
+                if (previous.get("target_digest") == fingerprint
+                        and not previous.get("unresolved")):
+                    return dict(_summary(entries), candidates=len(targets),
+                                recovered_now=0, missing=0, fetch_requests=0)
         known = _replay(repo, entries)
         _fetch(repo)
         fetched = {"refs/" + k[len(LIVE):]: v for k, v in _refs(repo, LIVE).items()}
@@ -341,6 +394,18 @@ def capture(root: Path) -> dict:
             # One more read to allow a branch to advance during a long fetch.
             refs, head = _advertised(repo)
             _check(fetched == refs)
+        recovered, missing, requests = _recover(repo, targets, limit)
+        coverage = dict(candidates=len(targets), recovered_now=len(recovered),
+                        missing=len(missing), fetch_requests=requests) if targets else {}
+        if (entries and not recovered and previous.get("target_digest") == fingerprint
+                and previous.get("unresolved") == missing
+                and (refs, head) == (previous["refs"], previous["head"])):
+            return dict(_summary(entries), **coverage)
+        # Keep synthetic roots out of the original ref inventory. Replay pins
+        # them independently so incidental dangling objects cannot be pruned.
+        historical = {"refs/sea-recovery/" + oid: oid for oid in recovered}
+        _check(not any(k.startswith("refs/sea-recovery/") for k in refs))
+        _install(repo, {LIVE + key[5:]: oid for key, oid in historical.items()})
         stage = Path(work) / "snapshot"
         stage.mkdir(mode=0o700)
         pins = set(_refs(repo, PIN).values())
@@ -349,12 +414,15 @@ def capture(root: Path) -> dict:
             "previous": _summary(entries)["snapshot"] if entries else None,
             "observed_utc": datetime.now(timezone.utc).isoformat(),
             "refs": refs, "head": head,
-            "bundle": _bundle(repo, stage / "objects.bundle", refs, known, pins),
+            "bundle": _bundle(repo, stage / "objects.bundle", refs | historical, known, pins),
+            "target_digest": fingerprint,
+            "recovered": recovered, "unresolved": missing,
         }
         # The candidate must work on its own with earlier sealed bundles.
         trial = Path(work) / "trial.git"
         trial.mkdir()
         verified = _replay(trial, entries + [(stage, record)], restore=True)
+        _check(all(verified.get(oid) == "commit" for oid in set(targets) - set(missing)))
         record["counts"] = _metrics(verified)
         manifest = stage / "manifest.json.gz"
         raw = json.dumps(record, sort_keys=True, separators=(",", ":")).encode("ascii")
@@ -367,7 +435,7 @@ def capture(root: Path) -> dict:
         _write(tip, folder.name.encode("ascii"))
         tip.replace(path / "TIP")
         _sync(path)
-        return _summary(entries + [(folder, record)])
+        return dict(_summary(entries + [(folder, record)]), **coverage)
 
 
 def verify(root: Path) -> dict:

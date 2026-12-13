@@ -3,7 +3,7 @@ on:
   push:
     branches: [buuk]
   pull_request:
-    branches: [buuk, archive/foundation-v1]
+    branches: [buuk, archive/foundation-v1, archive/coverage-v2]
 permissions:
   contents: read
 concurrency:
