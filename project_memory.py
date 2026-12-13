@@ -34,6 +34,7 @@ ISSUE_TABLES = ("timeline", "conversations", "events", "runs", "benchmarks")
 SHA = re.compile("[a-f0-9]{40}")
 HEX = re.compile("[a-f0-9]{64}")
 METRICS = ({value[0] for value in bench.FIELDS.values()}
+           | {value[0] for value in bench.EXTRA_TABLE.values()}
            | {v + "_" + suffix for v in bench.PAIR.values() for suffix in ("size", "duration")}
            | {"request", "response", "last5_wall", "a_wall", "b_wall", "a_cpu",
               "b_cpu", "instrumented_cumulative"})
@@ -45,7 +46,7 @@ WORDS = {
     "type": activity.FEED | activity.TYPES | activity.ISSUE | {"other"},
     "status": set(runindex.STATUS) | {"indexed", "unparsed", "binary", "over_limit"},
     "conclusion": set(runindex.CONCLUSION), "operation": bench.OPS | {"unspecified", "read"},
-    "metric": METRICS, "unit": set(bench.UNITS.values()), "format": {"md", "json", "jsonl"},
+    "metric": METRICS, "unit": set(bench.UNITS.values()) | {v[1] for v in bench.FIELDS.values()}, "format": {"md", "json", "jsonl"},
 }
 
 
