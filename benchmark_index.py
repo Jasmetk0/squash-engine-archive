@@ -1,0 +1,291 @@
+"""Read-only, bounded public projection of observed Git history, never a benchmark runner.
+
+Count each changed path vs first parent (root vs empty), including merges.
+Unique report blobs use the earliest (committer timestamp, commit SHA)
+observed introduction as a locator, not the revision under test. JSON
+documents use line 1 and a measurement ordinal. JSONL and Markdown use
+physical line + ordinal. Zero players/week means explicitly unknown.
+"""
+import hashlib
+import json
+import os
+from decimal import Decimal, InvalidOperation
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+import threading
+
+HEADER = "commit_sha committer_unix blob_sha line ordinal operation metric value unit players week"
+CATEGORIES = ("docs", "architecture", "data", "tests", "workflows", "benchmark")
+LIMIT = 2 * 1024**2
+BUDGET = 96 * 1024**2
+MAX_ROWS = 120000
+OID = rb"[0-9a-f]{40}"
+KNOWN = (b"docs/diagnostics/cold_context_acceleration_20261210/full_pass/",
+         b"docs/diagnostics/semantic_replay_acceleration_20261209/full_pass/")
+FIELDS = {
+    "wall_seconds": ("wall", "s"), "elapsed_seconds": ("elapsed", "s"),
+    "cpu_seconds": ("cpu", "s"), "duration_seconds": ("duration", "s"),
+    "duration_ms": ("duration", "ms"), "wall_ms": ("wall", "ms"),
+    "peak_rss_mib": ("peak_rss", "MiB"), "peak_rss_kib": ("peak_rss", "KiB"),
+    "rss_kib": ("rss", "KiB"), "rss_mib": ("rss", "MiB"),
+    "sqlite_bytes": ("sqlite", "bytes"), "native_context_seconds": ("context", "s"),
+    "total_seconds_including_fixture": ("total_with_fixture", "s"),
+    "execution_seconds_after_review": ("after_review", "s"),
+}
+TABLE = {
+    "wall (s)": "wall_seconds", "wall s": "wall_seconds", "wall seconds": "wall_seconds",
+    "cpu (s)": "cpu_seconds", "cpu s": "cpu_seconds", "duration (ms)": "duration_ms",
+    "rss mib": "rss_mib", "peak rss mib": "peak_rss_mib", "peak rss (mib)": "peak_rss_mib",
+    "duration (s)": "duration_seconds", "wall (ms)": "wall_ms",
+}
+OPS = frozenset(("whole", "review", "save", "execute", "inspect", "preview", "transition",
+                 "restart-inspect", "final-inspect", "transition-save", "restart-task-read",
+                 "start-and-slot-1", "result-review-checkpoint", "pause", "target-reached",
+                 "slot-1-save", "slot-2", "slot-2-save", "slot-2-inspect", "slot-3",
+                 "slot-3-save", "slot-3-inspect", "confirm-1", "confirm-1-save",
+                 "confirm-1-inspect", "confirm-2", "confirm-2-save", "confirm-2-inspect"))
+
+
+def require(ok):
+    if not ok:
+        raise ValueError("invalid Git history or report")
+
+
+def git(repo, *args, data=b"", cap=128 * 1024**2):
+    # No checkout, filters, repository-supplied scripts, user configuration or transport.
+    env = dict(PATH=os.environ["PATH"], LC_ALL="C", GIT_CONFIG_NOSYSTEM="1",
+               GIT_CONFIG_GLOBAL=os.devnull, GIT_NO_REPLACE_OBJECTS="1",
+               GIT_NO_LAZY_FETCH="1", GIT_ALLOW_PROTOCOL="", GIT_OPTIONAL_LOCKS="0")
+    cmd = ["git", "--git-dir=" + str(repo), "-c", "core.hooksPath=" + os.devnull, *args]
+    with tempfile.TemporaryFile() as request:
+        request.write(data)
+        request.seek(0)
+        with subprocess.Popen(cmd, stdin=request, stdout=subprocess.PIPE,
+                              stderr=subprocess.DEVNULL, env=env) as proc:
+            timer = threading.Timer(90, proc.kill)
+            timer.start()
+            try:
+                out = proc.stdout.read(cap + 1)
+                if len(out) > cap:
+                    proc.kill()
+                require(proc.wait() == 0 and len(out) <= cap)
+                return out
+            finally:
+                timer.cancel()
+
+
+def categories(path):
+    name = path.split(b"/")[-1]
+    docs = path.startswith(b"docs/") or name.endswith((b".md", b".rst"))
+    if docs:
+        yield "docs"
+        if re.search(rb"architectur|decision|constitution|master_vision|(^|/)adr[s/_-]", path):
+            yield "architecture"
+    if path.startswith((b"config/", b"data/", b"research/")):
+        yield "data"
+    if path.startswith((b"tests/", b"test/")) or b"/tests/" in path or b".test." in name:
+        yield "tests"
+    if path.startswith(b".github/workflows/"):
+        yield "workflows"
+    if name.endswith((b".json", b".jsonl", b".md")) and (
+            path.startswith((b"docs/diagnostics/", b"docs/evidence/", b"benchmarks/",
+                             b"benchmark/", b"diagnostics/", b"performance/"))
+            or (docs and re.search(rb"benchmark|performance|profil[e_]|scalability|_w16_|_w52_", name))):
+        yield "benchmark"
+
+
+def history(repo, stats):
+    raw = git(repo, "log", "--all", "--root", "--diff-merges=first-parent", "--no-renames",
+              "--no-textconv", "--no-ext-diff", "--no-abbrev", "--raw", "-z",
+              "--format=%x00C%H:%ct")
+    fields = iter(raw.split(b"\0"))
+    candidates = {}
+    seen = set()
+    commit = None
+    for field in fields:
+        field = field.lstrip(b"\n")
+        if not field:
+            continue
+        if field.startswith(b"C"):
+            require(re.fullmatch(rb"C" + OID + rb":[0-9]{1,12}", field))
+            commit, stamp = field[1:].decode("ascii").split(":")
+            seen.clear()
+            stats["history_commits"] += 1
+            continue
+        require(commit is not None)
+        match = re.fullmatch(rb":[0-7]{6} ([0-7]{6}) " + OID + rb" (" + OID + rb") [ADMT]", field)
+        require(match)
+        path = next(fields, b"").lower()
+        require(path)
+        for group in categories(path):
+            stats[group + "_changes"] += 1
+            if group not in seen:
+                stats[group + "_commits"] += 1
+                seen.add(group)
+            if group == "benchmark" and match[1] in (b"100644", b"100755"):
+                oid = match[2]
+                locator = (int(stamp), commit, path)
+                if oid not in candidates or locator < candidates[oid]:
+                    candidates[oid] = locator
+    return candidates
+
+
+def batches(repo, candidates, stats):
+    ids = sorted(candidates)
+    if not ids:
+        return
+    info = git(repo, "cat-file", "--batch-check", data=b"\n".join(ids) + b"\n")
+    lines = info.splitlines()
+    require(len(lines) == len(ids))
+    batch, total, remaining = [], 0, BUDGET
+    for oid, line in zip(ids, lines):
+        key, kind, amount = line.split()
+        require(key == oid and kind == b"blob" and amount.isdigit())
+        size = int(amount)
+        if size > LIMIT:
+            stats["skipped_oversize"] += 1
+        elif size > remaining:
+            stats["skipped_budget"] += 1
+        else:
+            remaining -= size
+            total += size
+            batch.append((oid, size))
+            if total >= 6 * 1024**2 or len(batch) == 1024:
+                yield batch
+                batch, total = [], 0
+    if batch:
+        yield batch
+
+
+def blobs(repo, candidates, stats):
+    for batch in batches(repo, candidates, stats):
+        data = b"".join(oid + b"\n" for oid, size in batch)
+        raw = git(repo, "cat-file", "--batch", data=data, cap=9 * 1024**2)
+        pos = 0
+        for oid, size in batch:
+            header = oid + b" blob " + str(size).encode() + b"\n"
+            require(raw.startswith(header, pos))
+            pos += len(header)
+            body = raw[pos:pos+size]
+            pos += size
+            require(raw[pos:pos+1] == b"\n")
+            pos += 1
+            check = hashlib.sha1(b"blob " + str(size).encode() + b"\0" + body).hexdigest()
+            require(check.encode() == oid)
+            yield oid, body
+        require(pos == len(raw))
+
+
+def numeric(value):
+    if type(value) not in (int, Decimal):
+        return None
+    n = Decimal(value)
+    if not n.is_finite() or n.is_signed() or n > 2**50 or abs(n.as_tuple().exponent) > 24:
+        return None
+    return format(n, "f")
+
+
+def scenario(value, limit):
+    return value if type(value) is int and 0 < value <= limit else 0
+
+
+def record(obj, known=False):
+    if not isinstance(obj, dict):
+        return
+    label = obj.get("operation", obj.get("label"))
+    op = label.lower() if isinstance(label, str) and label.lower() in OPS else "unspecified"
+    players = scenario(obj.get("players", obj.get("player_count")), 1000000)
+    week = scenario(obj.get("week"), 10000)
+    fields = FIELDS
+    # The two documented full-pass harnesses define bare wall and cpu as seconds.
+    if known and op != "unspecified" and {"wall", "cpu", "rss_kib"} <= obj.keys():
+        fields = dict(FIELDS, wall=("wall", "s"), cpu=("cpu", "s"))
+    for key, (metric, unit) in fields.items():
+        value = numeric(obj.get(key))
+        if value is not None:
+            yield op, metric, value, unit, players, week
+
+
+def unique(pairs):
+    obj = dict(pairs)
+    require(len(obj) == len(pairs))
+    return obj
+
+
+def json_metrics(line, known):
+    obj = json.loads(line, parse_float=Decimal, object_pairs_hook=unique,
+                     parse_constant=lambda _: require(False))
+    for entry in obj if isinstance(obj, list) else (obj,):
+        if isinstance(entry, dict):
+            yield from record(entry, known)
+            yield from record(entry.get("report"))
+
+
+def measures(text, path, stats):
+    known = path.startswith(KNOWN)
+    if path.endswith(b".md"):
+        columns = None
+        for i, line in enumerate(text.split("\n"), 1):
+            line = line.strip()
+            if not line.startswith("|") or not line.endswith("|") or len(line) > 2048:
+                columns = None
+                continue
+            cells = [c.strip().lower() for c in line[1:-1].split("|")]
+            if cells[0] in ("operation", "stage", "phase"):
+                columns = cells
+            elif columns and len(cells) == len(columns) and cells[0] in OPS:
+                row = {"operation": cells[0]}
+                for key, value in zip(columns, cells):
+                    if columns.count(key) != 1 or not re.fullmatch(r"[0-9]{1,16}(\.[0-9]{1,24})?", value):
+                        continue
+                    if key in TABLE:
+                        row[TABLE[key]] = Decimal(value)
+                    elif key in ("players", "week") and value.isdigit():
+                        row[key] = int(value)
+                for j, measurement in enumerate(record(row), 1):
+                    yield i, j, measurement
+        return
+    lines = text.split("\n") if path.endswith(b".jsonl") else (text,)
+    for i, line in enumerate(lines, 1):
+        if line.strip():
+            try:
+                for j, measurement in enumerate(json_metrics(line, known), 1):
+                    yield i, j, measurement
+            except (ValueError, RecursionError, InvalidOperation):
+                stats["invalid_records"] += 1
+
+
+def export(bare_repo: Path, output: Path):
+    require(git(bare_repo, "rev-parse", "--is-bare-repository") == b"true\n")
+    stats = {c + "_" + suffix: 0 for c in CATEGORIES for suffix in ("commits", "changes")}
+    stats.update(history_commits=0, scanned_blobs=0, scanned_bytes=0, skipped_oversize=0,
+                 skipped_budget=0, skipped_binary=0, invalid_records=0, blobs_with_metrics=0,
+                 measurements=0, skipped_rows=0)
+    candidates = history(bare_repo, stats)
+    stats["candidate_blobs"] = len(candidates)
+    with output.open("x", encoding="ascii", newline="\n") as stream:
+        stream.write(HEADER.replace(" ", "\t") + "\n")
+        for oid, body in blobs(bare_repo, candidates, stats):
+            stamp, commit, path = candidates[oid]
+            stats["scanned_bytes"] += len(body)
+            try:
+                text = body.decode("utf-8-sig")
+            except UnicodeDecodeError:
+                text = None
+            if text is None or "\0" in text:
+                stats["skipped_binary"] += 1
+                continue
+            stats["scanned_blobs"] += 1
+            found = False
+            for line, ordinal, measurement in measures(text, path, stats):
+                if stats["measurements"] >= MAX_ROWS:
+                    stats["skipped_rows"] += 1
+                    continue
+                found = True
+                row = (commit, stamp, oid.decode(), line, ordinal, *measurement)
+                stream.write("\t".join(map(str, row)) + "\n")
+                stats["measurements"] += 1
+            stats["blobs_with_metrics"] += int(found)
+    return stats
