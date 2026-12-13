@@ -10,6 +10,7 @@ import sys
 import tempfile
 import time
 
+import activity
 import benchmark_index
 import census
 import daily
@@ -18,7 +19,7 @@ from ledger import require
 import timeline
 import vaultgit
 
-FILES={"statistics":{"daily.tsv","benchmarks.tsv","timeline.tsv","reports.tsv"},
+FILES={"events":{"events.tsv"},"statistics":{"daily.tsv","benchmarks.tsv","timeline.tsv","reports.tsv"},
        "conversations":{"conversations.tsv"}}
 
 
@@ -115,6 +116,20 @@ def build(mode, root):
     token=os.environ.pop("GITHUB_TOKEN")
     if mode=="statistics":
         metrics,description=statistics(token,root,start)
+    elif mode=="events":
+        client=census.Client(token)
+        client.limit=310
+        client.deadline=time.monotonic()+1200
+        result=activity.collect(client,root/"events.tsv")
+        require(any(item["rows"] for item in result.values()))
+        metrics=dict(sources=result,requests=client.requests,response_bytes=client.response_bytes)
+        description=("# Veřejné události a pohyby větví\n\n"
+             f"[Pozorované události](events.tsv) ze tří rozhraní. "
+             f"Aktivita repozitáře {result['activity']['rows']}, historie Issues a PR {result['issues']['rows']}, "
+             f"omezený proud veřejných událostí {result['feed']['rows']}.\n\n"
+             "Zdroje se mohou překrývat. Číslo 0 značí nedostupné číslo položky. "
+             "Typ other zahrnuje nerozpoznané typy. Příznak more v metrikách značí nedočtené pokračování. "
+             "Jména větví jsou nahrazena SHA-256. Časy jsou v UTC. Historie GitHubu je omezená.\n")
     elif mode=="conversations":
         path=root/"conversations.tsv"
         stats=discussions.collect(token,path)
