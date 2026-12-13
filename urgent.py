@@ -140,7 +140,9 @@ def collect(root, api, hours, limit_bytes, *, imports=None, now=None):
     report = dict(pages=0, total=-1, seen=0, inventory_complete=0, inventory_errors=0,
                   budget_hit=0, imported=0, offline=int(imports is not None))
     selected = set()
-    transfer = {"left": limit_bytes}
+    # A one-off emergency window promises not to start oversized artifacts.
+    # The scheduled sampler can split them across multiple cycles.
+    transfer = {"left": limit_bytes, "whole_only": True}
     if imports is not None:
         ledger.require((root / "rescue" / "HEAD").is_file())
     store = rescue._Store(root, write=True)

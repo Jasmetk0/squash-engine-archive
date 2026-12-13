@@ -161,6 +161,8 @@ class Client:
     def _binary(self, route, offset):
         ledger.require(self.authorized and re.fullmatch(
             r"actions/(artifacts/[0-9]+/zip|runs/[0-9]+/attempts/[0-9]+/logs)",route))
+        if not offset:
+            return self.request(BASE+"/"+route,binary=True)
         return self.request(BASE+"/"+route,binary=True,offset=offset)
 
     def page(self, uri, family, route, task, key):

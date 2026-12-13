@@ -482,7 +482,7 @@ def _try_one(store, api, task, transfer):
         if task["claim"] in touched:
             return False
         touched.add(task["claim"])
-    if not ranged and task["estimate"] > transfer["left"]:
+    if (not ranged or transfer.get("whole_only")) and task["estimate"] > transfer["left"]:
         if task["state"] == "queued":
             store.commit([dict(task, state="deferred", deferred_ns=time.time_ns())])
         return False
