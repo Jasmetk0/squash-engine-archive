@@ -19,6 +19,10 @@ CREATE TABLE IF NOT EXISTS version(id INTEGER PRIMARY KEY, family TEXT, ident TE
  first_seen TEXT, doc TEXT, UNIQUE(family,ident,digest));
 CREATE TABLE IF NOT EXISTS current(family TEXT, ident TEXT, version INTEGER, PRIMARY KEY(family,ident));
 CREATE TABLE IF NOT EXISTS observation(n INTEGER, pos INTEGER, version INTEGER, PRIMARY KEY(n,pos));
+CREATE TABLE IF NOT EXISTS work_turn(id INTEGER PRIMARY KEY, turns INTEGER);
+CREATE TABLE IF NOT EXISTS walk(task TEXT PRIMARY KEY, pages INTEGER, observed INTEGER,
+ first_count INTEGER, final_count INTEGER, changed INTEGER, incomplete INTEGER, finished INTEGER);
+CREATE TABLE IF NOT EXISTS walk_id(task TEXT, ident TEXT, PRIMARY KEY(task,ident)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS queue(route TEXT PRIMARY KEY, family TEXT, subkey TEXT, due INTEGER, last INTEGER);
 CREATE INDEX IF NOT EXISTS job_age ON queue(last,due);
 CREATE INDEX IF NOT EXISTS due_order ON queue(due, last);
@@ -88,12 +92,12 @@ def identity(family, row, route):
         return family, route + ":" + row["filename"]
     if family == "pull_commits":
         return family, route + ":" + row["sha"]
-    if family in ("attempts", "repository", "retention"):
+    if family in ("attempts", "repository", "retention", "community", "topics", "languages"):
         return family, route
     known = row.get("id", row.get("sha", row.get("node_id")))
     if known is None:
         known = sha(encode(row).encode())
-    if family in ("timeline", "annotations", "reactions"):
+    if family in ("timeline", "annotations", "reactions", "run_approvals", "deployment_statuses"):
         known = route + ":" + str(known)
     return family, str(known)
 
@@ -115,6 +119,7 @@ def children(family, row):
     if family == "runs":
         n = int(row["id"])
         yield f"actions/runs/{n}/jobs?filter=all", "jobs", "jobs"
+        yield f"actions/runs/{n}/approvals", "run_approvals", ""
         for attempt in range(1, int(row.get("run_attempt", 1)) + 1):
             yield f"actions/runs/{n}/attempts/{attempt}", "attempts", ""
     if family in ("commits", "pull_commits", "runs"):
@@ -128,6 +133,9 @@ def children(family, row):
         yield f"check-runs/{int(row['id'])}/annotations", "annotations", ""
     if family == "releases":
         yield f"releases/{int(row['id'])}/assets", "assets", ""
+        yield f"releases/{int(row['id'])}/reactions", "reactions", ""
+    if family == "deployments":
+        yield f"deployments/{int(row['id'])}/statuses", "deployment_statuses", ""
 
 
 class Ledger:
@@ -192,38 +200,82 @@ class Ledger:
         return f"{n:012d}-{digest}.jsonl.gz"
 
     def record(self, *, uri, family, task, route, key="", data=None, next_uri="", etag="",
-               status=200, until=0, seen=None):
+               status=200, until=0, seen=None, population=None):
         digest = ""
-        if status in (200, 304):
-            rows(data, key)
+        if status in (200, 304, "cached"):
+            # Validate deterministic row projections before publishing a receipt.
+            # Otherwise a malformed ID could prevent every later journal replay.
+            for row in rows(data, key):
+                actual, _ = identity(family, row, route)
+                encode(row).encode()
+                for _ in children(actual, row):
+                    pass
             digest = sha(data)
             dest = self.blob(digest)
             if dest.exists():
                 require(self.read(digest) == data)
             else:
                 atomic(dest, gzip.compress(data, mtime=0))
+        if status == "cached":
+            require(self.previous(uri) == (digest,etag,next_uri,until))
         event = dict(n=self.seq+1, prior=self.tip, uri=uri, family=family, task=task,
                      route=route, key=key, raw=digest, next=next_uri, etag=etag,
                      status=status, until=until, seen=seen or utc(), schema=1)
+        if population is not None:
+            require(type(population) is int and 0 <= population < 2**63)
+            event["population"] = population
+        if task.startswith("work:"):
+            event["tick"] = 1
         payload = (encode(event)+"\n").encode()
         receipt = sha(payload)
         atomic(self.journal / self.name(event["n"], receipt), gzip.compress(payload, mtime=0))
         self.apply(event, receipt, publish=True)
+
+    def _walk(self, event, ids):
+        """Detect drift across multiple invocations. Persist inputs in the journal."""
+        task, count = event["task"], event["population"]
+        db = self.db
+        state = db.execute("""SELECT pages,observed,first_count,changed,finished
+                              FROM walk WHERE task=?""", (task,)).fetchone()
+        prev = db.execute("SELECT next FROM cursor WHERE task=?", (task,)).fetchone()
+        if state and not state[4] and prev and prev[0] == event["uri"]:
+            pages, observed, initial, changed, _ = state
+        else:
+            db.execute("DELETE FROM walk_id WHERE task=?", (task,))
+            pages, observed, initial, changed = 0, 0, count, 0
+        db.executemany("INSERT OR IGNORE INTO walk_id VALUES(?,?)", ((task,i) for i in ids))
+        pages += 1
+        observed += len(ids)
+        changed = int(changed or initial != count)
+        finished = int(not event["next"])
+        incomplete = 0
+        if finished:
+            unique = db.execute("SELECT count(*) FROM walk_id WHERE task=?", (task,)).fetchone()[0]
+            incomplete = int(changed or unique != count or observed != unique)
+        db.execute("INSERT OR REPLACE INTO walk VALUES(?,?,?,?,?,?,?,?)",
+                   (task,pages,observed,initial,count,changed,incomplete,finished))
+        return incomplete
 
     def apply(self, e, digest, publish):
         require(e["schema"] == 1 and e["prior"] == self.tip and e["n"] == self.seq+1)
         db, n, uri, seen = self.db, e["n"], e["uri"], e["seen"]
         if publish:
             atomic(self.home / "HEAD", encode(dict(n=n, tip=digest)).encode())
+        drift = 0
         with db:
             db.execute("INSERT INTO receipt VALUES(?,?,?,?,?)", (n,digest,uri,e["raw"],seen))
-            if e["status"] in (200, 304):
+            if e["status"] == "cached":
+                require(self.previous(uri) == (e["raw"],e["etag"],e["next"],e["until"]))
+            if e["status"] in (200, 304, "cached"):
                 data = self.read(e["raw"])
                 db.execute("DELETE FROM gap WHERE uri=?", (uri,))
                 db.execute("INSERT OR REPLACE INTO cache VALUES(?,?,?,?,?)",
                            (uri,e["raw"],e["etag"],e["next"],e["until"]))
+                ids = []
                 for pos, row in enumerate(rows(data, e["key"])):
                     family, ident = identity(e["family"], row, e["route"])
+                    if "population" in e:
+                        ids.append(ident)
                     doc = encode(row)
                     h = sha(doc.encode())
                     prev = db.execute("SELECT id FROM version WHERE family=? AND ident=? AND digest=?",
@@ -242,14 +294,21 @@ class Ledger:
                              ON CONFLICT(route) DO UPDATE SET due=0""", (route,group,key))
                     db.execute("INSERT OR REPLACE INTO current VALUES(?,?,?)", (family,ident,vid))
                     db.execute("INSERT INTO observation VALUES(?,?,?)", (n,pos,vid))
+                if "population" in e:
+                    drift = self._walk(e, ids)
                 db.execute("INSERT OR REPLACE INTO cursor VALUES(?,?,?)", (e["task"],e["next"],seen))
             else:
                 db.execute("INSERT OR REPLACE INTO gap VALUES(?,?,?)", (uri,e["status"],seen))
             if e["task"].startswith("work:"):
+                if e.get("tick"):
+                    db.execute("""INSERT INTO work_turn VALUES(1,1)
+                                  ON CONFLICT(id) DO UPDATE SET turns=turns+1""")
                 now = int(dt.datetime.fromisoformat(seen).timestamp())
                 db.execute("INSERT OR IGNORE INTO queue VALUES(?,?,?,0,0)",(e["route"],e["family"],e["key"]))
                 delay = (21600 if not e["raw"] else (0 if e["next"] else
                          (86400 if e["family"] in ("runs","jobs","checks","statuses","artifacts","activity","events","issues","pulls","comments","issue_events","review_comments","commits") else 604800)))
+                if drift:
+                    delay = 600
                 db.execute("UPDATE queue SET due=?, last=? WHERE route=?",
                            (now+delay if delay else 0,n,e["route"]))
         self.seq, self.tip = n, digest
@@ -279,7 +338,11 @@ class Ledger:
         stats = dict(records=sum(x["records"] for x in families.values()),
                      versions=sum(x["versions"] for x in families.values()), pages=self.seq,
                      bytes=sum(f.stat().st_size for f in self.home.rglob("*.gz")))
-        return dict(families=families, months=months, metadata=stats, tip=self.tip,
+        tracked, closed, drift, moved = self.db.execute("""SELECT count(*),
+            coalesce(sum(finished),0),coalesce(sum(incomplete),0),coalesce(sum(changed),0)
+            FROM walk""").fetchone()
+        pagination = dict(tracked=tracked, finished=closed, drift=drift, total_changed=moved)
+        return dict(families=families, months=months, metadata=stats, tip=self.tip, pagination=pagination,
                     gaps=self.db.execute("SELECT count(*) FROM gap").fetchone()[0],
                     backlog=self.db.execute("SELECT count(*) FROM queue WHERE due=0").fetchone()[0],
                     partial=self.db.execute("SELECT count(*) FROM cursor WHERE next!=''").fetchone()[0])
@@ -301,10 +364,18 @@ def rebuild(root, replace=False):
             original = sqlite3.connect((home/"index.sqlite").as_uri()+"?mode=ro", uri=True)
             try:
                 require(original.execute("PRAGMA integrity_check").fetchone() == ("ok",))
-                for table in ("receipt","version","current","observation","cursor","gap","cache","search"):
+                for table in ("receipt","version","current","observation","cursor","gap","cache","search","walk","work_turn","walk_id"):
+                    if table in ("walk","work_turn","walk_id") and not original.execute(
+                            "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)).fetchone():
+                        # An unupgraded v1 database has no counters. Never accept
+                        # a missing table once the journal carries such events.
+                        require(not replay.db.execute(f"SELECT 1 FROM {table} LIMIT 1").fetchone())
+                        continue
                     def content(db):
                         h = hashlib.sha256()
-                        for row in db.execute(f"SELECT rowid,* FROM {table} ORDER BY rowid"):
+                        query = ("SELECT task,ident FROM walk_id ORDER BY task,ident"
+                                 if table == "walk_id" else f"SELECT rowid,* FROM {table} ORDER BY rowid")
+                        for row in db.execute(query):
                             h.update((encode(row)+"\n").encode())
                         return h.digest()
                     require(content(original) == content(replay.db))

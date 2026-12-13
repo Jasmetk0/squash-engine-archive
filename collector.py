@@ -26,10 +26,11 @@ ROOTS = [
     ("commits?sha=buuk","commits",""), ("branches","branches",""), ("tags","tags",""),
     ("releases","releases",""), ("milestones?state=all","milestones",""),
     ("labels","labels",""),("rulesets","rulesets",""),("forks","forks",""),
+    ("languages","languages",""), ("topics","topics",""), ("community/profile","community",""),
     ("deployments","deployments",""),("environments","environments","environments"),
     ("actions/permissions/artifact-and-log-retention","retention",""),
 ]
-SINGLES = {"repository","retention","attempts","pull_details"}
+SINGLES = {"repository","retention","attempts","pull_details","languages","topics","community","run_approvals"}
 
 
 class Budget(Exception):
@@ -56,6 +57,13 @@ def api_uri(url, expected=None):
     params = parse_qsl(parts.query, keep_blank_values=True, max_num_fields=24)
     ledger.require(all(k in {"page","per_page","since","before","after","cursor","direction","sort",
                               "sha","state","filter","first","last","time_period"} for k,v in params))
+    options = dict(params)
+    ledger.require(len(options) == len(params))
+    if expected is not None:
+        query = dict(parse_qsl(urlsplit(expected).query, keep_blank_values=True, max_num_fields=24))
+        for key in ("sha", "state", "sort", "direction", "filter", "per_page"):
+            if key in query and key in options:
+                ledger.require(query[key] == options[key])
     return BASE + path + (("?" + urlencode(params)) if params else "")
 
 
@@ -91,6 +99,8 @@ class Client:
         self.hold = store.home / "retry-after"
         self.last = 0.0
         self.authorized = False
+        self.hot = {}
+        self.reused = 0
 
     def stop(self, headers, minimum):
         retry = max(int(time.time())+minimum, int(time.time())+int(headers.get("Retry-After","0")))
@@ -98,7 +108,8 @@ class Client:
             retry = max(retry, int(headers.get("X-RateLimit-Reset","0"))+2)
         ledger.atomic(self.hold,str(retry).encode())
 
-    def request(self, uri, etag="", binary=False):
+    def request(self, uri, etag="", binary=False, offset=0):
+        ledger.require(type(offset) is int and offset >= 0 and (binary or offset == 0))
         if self.used>=self.limit or time.monotonic()>=self.deadline or (
                 self.hold.exists() and int(self.hold.read_bytes()) > time.time()):
             raise Budget()
@@ -129,8 +140,10 @@ class Client:
                 exc.close()
                 ledger.require(signed_host(dest))
                 # Build a fresh request, no Authorization, referer or cookies.
-                return self.net.open(Request(dest,headers={"User-Agent":"squash-engine-archive/1"},
-                                             method="GET"),timeout=90)
+                download = {"User-Agent":"squash-engine-archive/1", "Accept-Encoding":"identity"}
+                if offset:
+                    download["Range"] = f"bytes={offset}-"
+                return self.net.open(Request(dest,headers=download,method="GET"),timeout=90)
             if exc.code in (500,502,503,504):
                 self.stop(h,60)
             raise
@@ -139,9 +152,18 @@ class Client:
         return res
 
     def open_binary(self, route):
+        return self._binary(route, 0)
+
+    def open_binary_range(self, route, offset):
+        ledger.require(type(offset) is int and offset > 0)
+        return self._binary(route, offset)
+
+    def _binary(self, route, offset):
         ledger.require(self.authorized and re.fullmatch(
             r"actions/(artifacts/[0-9]+/zip|runs/[0-9]+/attempts/[0-9]+/logs)",route))
-        return self.request(BASE+"/"+route,binary=True)
+        if not offset:
+            return self.request(BASE+"/"+route,binary=True)
+        return self.request(BASE+"/"+route,binary=True,offset=offset)
 
     def page(self, uri, family, route, task, key):
         uri=api_uri(uri,BASE+("/"+route if route else ""))
@@ -151,9 +173,27 @@ class Client:
                 with self.store.db:
                     self.store.db.execute("UPDATE queue SET due=? WHERE route=?", (old[3],route))
             return None
+        if task.startswith(("work:", "rescue:")) and old and self.hot.get(uri) == old:
+            # One request may serve all three lanes in one sync. The local
+            # receipt copies the cursor, never pretending a new network read.
+            data = self.store.read(old[0])
+            batch = ledger.rows(data, key)
+            count = json.loads(data).get("total_count") if key else None
+            self.store.record(uri=uri,family=family,task=task,route=route,key=key,
+                              status="cached",data=data,next_uri=old[2],etag=old[1],
+                              until=old[3],population=count)
+            self.reused += 1
+            return batch, old[2]
         status=200
+        population = task.startswith(("work:", "rescue:")) and family in {"artifacts", "runs", "jobs", "suites", "checks"}
+        # A newly appended page may leave the old last page's bytes and ETag
+        # unchanged, while a 304 can omit Link. Refresh a full terminal page.
+        tag = old[1] if old else ""
+        if tag and not old[2] and family not in SINGLES:
+            if len(ledger.rows(self.store.read(old[0]), key)) >= 100:
+                tag = ""
         try:
-            with self.request(uri,old[1] if old else "") as response:
+            with self.request(uri,tag) as response:
                 headers=response.headers
                 data=response.read(32*1024*1024+1)
                 self.received+=len(data)
@@ -166,7 +206,7 @@ class Client:
             exc.close()
             if status==304 and old:
                 data=self.store.read(old[0])
-                etag=old[1]
+                etag=headers.get("ETag",old[1])
                 nxt=next_page(headers,uri) if headers.get("Link") else old[2]
             else:
                 self.store.record(uri=uri,family=family,task=task,route=route,key=key,status=status)
@@ -181,9 +221,15 @@ class Client:
         if family=="repository":
             ledger.require(len(batch)==1 and batch[0].get("id")==RID and batch[0].get("private") is False
                            and batch[0].get("full_name")==REPO and batch[0].get("visibility")=="public")
+        count = None
+        if population and key:
+            count = json.loads(data).get("total_count")
+            ledger.require(count is None or (type(count) is int and 0 <= count < 2**63))
         until=int(time.time())+int(headers.get("X-Poll-Interval","0"))
         self.store.record(uri=uri,family=family,task=task,route=route,key=key,status=status,
-                          data=data,next_uri=nxt,etag=etag,until=until)
+                          data=data,next_uri=nxt,etag=etag,until=until,population=count)
+        if task.startswith("hot:"):
+            self.hot[uri] = self.store.previous(uri)
         return batch,nxt
 
     def identify(self):
@@ -217,7 +263,11 @@ class Client:
 
     def refresh(self):
         # Keep hot pages current even during a multi-week backfill.
-        for route,family,key in ROOTS[:8]:
+        # Reserve a slot for a queued detail even with a small request cap.
+        recent = dict(self.store.db.execute("SELECT task,seen FROM cursor WHERE task LIKE 'hot:%'"))
+        for route,family,key in sorted(ROOTS[:8], key=lambda x: recent.get("hot:"+x[0], "")):
+            if self.limit - self.used <= 1:
+                return
             for _ in self.pages(route,key,False,1,family,"hot"):
                 pass
 
@@ -226,7 +276,8 @@ class Client:
         with db:
             db.executemany("INSERT OR IGNORE INTO queue VALUES(?,?,?,0,0)",ROOTS)
         origins3.schedule(db)
-        turn=db.execute("SELECT count(*) FROM queue WHERE last>0").fetchone()[0]
+        # Repeated revalidation of a single route also advances this rotation.
+        turn=db.execute("SELECT coalesce(sum(turns),0) FROM work_turn").fetchone()[0]
         # Revisit base lists independently of the growing per-item job queue.
         # Rotate by last durable page. A failed page keeps its cursor.
         roots={r[0] for r in ROOTS}
@@ -235,7 +286,8 @@ class Client:
             slots=",".join("?"*len(roots))
             row=db.execute(f"""SELECT route,family,subkey FROM queue WHERE due<=?
                  AND route IN ({slots}) ORDER BY last,route LIMIT 1""",(now,*roots)).fetchone()
-            if row:
+            postpone = bool(row and self.limit - self.used == 1 and turn % 2)
+            if row and not postpone:
                 self.scan(*row,"work")
             if self.used >= self.limit:
                 break
@@ -246,5 +298,7 @@ class Client:
                  AND route NOT IN ({slots}) ORDER BY last, rowid LIMIT 1""",(now,*roots)).fetchone()
             if child:
                 self.scan(*child,"work")
+            elif postpone:
+                self.scan(*row,"work")
             if not row and not child:
                 return
