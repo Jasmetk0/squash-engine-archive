@@ -83,6 +83,13 @@ class TimelineTest(unittest.TestCase):
         self.assertEqual(result["totals"]["merged"],1)
         self.assertIn(CLOSED+"\t-\t",self.path.read_text())
 
+    def test_independent_lifecycle_dates_keep_pr_source(self):
+        value="2026-10-28T15:15:01Z"
+        self.client.pulls[0]["created_at"]=value
+        timeline.export(self.client,self.path)
+        self.assertIn(value,self.path.read_text())
+        self.assertEqual(self.client.lifecycle_differences,1)
+
     def test_closed_without_merge(self):
         self.client.pulls[0]["merged_at"] = None
         result = timeline.export(self.client, self.path)

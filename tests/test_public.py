@@ -16,7 +16,7 @@ class Projection(unittest.TestCase):
         (out/"other").unlink()
         n=public.manifest(out)
         self.assertEqual(n,sum(p.stat().st_size for p in out.iterdir()))
-        self.assertEqual(len((out/"SHA256SUMS").read_text().splitlines()),8)
+        self.assertEqual(len((out/"SHA256SUMS").read_text().splitlines()),9)
 
     def test_partial_warning_and_data_minimization(self):
         counts=dict(months={"2026-01":{"pulls":2}},totals={"body":"forbidden"})

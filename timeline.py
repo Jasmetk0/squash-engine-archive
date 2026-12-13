@@ -159,14 +159,20 @@ def collect(client):
         check(key in pending, 4)
         pending.remove(key)
         issue = rows[key]
-        check(issue.state == pull["state"] and issue.created == instant(pull["created_at"])
-              and issue.closed == instant(pull["closed_at"]), 4)
+        # GitHub assigns PRs a separate Issue object. Timestamps can differ.
+        # Require identity overlap. Use lifecycle dates from the PR endpoint
+        # and only the discussion count from Issues, never mix the dates.
+        created, closed = instant(pull["created_at"]), instant(pull["closed_at"])
+        check(pull["state"] in ("closed","open"))
+        check((pull["state"] == "open") == (closed == MISSING))
+        if (issue.state,issue.created,issue.closed)!=(pull["state"],created,closed):
+            client.lifecycle_differences = getattr(client,"lifecycle_differences",0)+1
         check(type(pull["draft"]) is bool)
         merged = instant(pull["merged_at"])
         head = pull["head"]
         check(head.get("repo") is None or head["repo"]["private"] is False, 5)
-        rows[key] = Row(key, "pr", "merged" if merged != MISSING else issue.state,
-                        int(pull["draft"]), issue.created, issue.closed, merged,
+        rows[key] = Row(key, "pr", "merged" if merged != MISSING else pull["state"],
+                        int(pull["draft"]), created, closed, merged,
                         digest(pull.get("merge_commit_sha")) if merged != MISSING else MISSING,
                         digest(head["sha"]), issue.comments)
     check(not pending, 4)

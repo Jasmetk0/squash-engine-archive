@@ -13,9 +13,10 @@ import census
 import dashboard
 import timeline
 import topology
+import runindex
 import vaultgit
 
-FILES = {"refs.tsv","expiry.tsv","timeline.tsv","commits.tsv","census.json",
+FILES = {"runs.tsv","refs.tsv","expiry.tsv","timeline.tsv","commits.tsv","census.json",
          "metrics.json","index.html","README.md"}
 
 
@@ -47,9 +48,9 @@ def html(data, counts, graph):
     graph_panel=dashboard._fields("Všechny dostupné Git reference",graph,[
         ("commit_count","Unikátní commity"),("root_count","Kořeny historie"),
         ("merge_count","Commity s více rodiči"),("objects","Git objekty"),
-        ("bundle_bytes","Velikost zkušební zálohy v bajtech")])
+        ("bundle_bytes","Velikost zkušební zálohy")])
     stats=dashboard._fields("Časová osa",counts["totals"],[
-        ("issues","Issues"),("pulls","PR"),("merged","Sloučené PR"),("drafts","Koncepty"),
+        ("issues","Issues"),("pulls","PR"),("merged","Sloučené PR"),("drafts","Koncepty"),("missing_merge_sha","Sloučení s neznámým SHA"),
         ("number_holes","Neobsazená čísla")])
     return dashboard._page(body + plots + '<div class="grid">' + graph_panel+stats+'</div>', True)
 
@@ -70,6 +71,12 @@ def build(out):
     if timeline.aggregate(out/"timeline.tsv")!=counts:
         raise ValueError("timeline round trip")
     print(json.dumps(counts["totals"]),flush=True)
+    client.deadline=time.monotonic()+240
+    previous=out.parent/"previous.tsv"
+    if not previous.exists():
+        previous=None
+    runstats=runindex.collect(client,previous,out/"runs.tsv",pages=48)
+    print(json.dumps(runstats),flush=True)
     with tempfile.TemporaryDirectory() as work:
         root=Path(work)
         info=vaultgit.capture(root)
@@ -81,7 +88,8 @@ def build(out):
             raise ValueError("commit count mismatch")
         graph.update({k:info[k] for k in ("objects","refs","bundle_bytes")})
     timeline.verify_source(client)
-    metrics=dict(graph=graph, timeline=counts, requests=client.requests, response_bytes=client.response_bytes,
+    metrics=dict(graph=graph, timeline=counts, runs=runstats,
+                 lifecycle_differences=getattr(client,"lifecycle_differences",0), requests=client.requests, response_bytes=client.response_bytes,
                  finished_at=census.utc(datetime.now(timezone.utc)))
     (out/"metrics.json").write_text(json.dumps(metrics,sort_keys=True)+"\n",encoding="ascii")
     (out/"index.html").write_text(html(data,counts,graph),encoding="utf-8")
@@ -90,6 +98,7 @@ def build(out):
         f"Pozorování začalo {data['at']}. Každý commit této větve je samostatný snímek.\n\n"
         f"- [Graf historie](commits.tsv) zahrnuje {graph['commit_count']} commitů včetně vedlejších větví.\n"
         f"- [Časová osa](timeline.tsv) zahrnuje {counts['totals']['pulls']} PR a {counts['totals']['issues']} Issues.\n"
+        f"- [Běhy Actions](runs.tsv) zahrnují {runstats['row_count']} dosud zachycených identit. Historie se průběžně doplňuje.\n"
         f"- [Reference](refs.tsv) obsahují {data['refs']} pozorování. Názvy běžných větví nahrazuje SHA-256.\n"
         f"- [Expirace v UTC](expiry.tsv) obsahují {len(index.deadlines)} ověřených aktivních položek. "
         + ("Během čtení se seznam měnil nebo byl průchod přerušen. Pokrytí je částečné.\n"

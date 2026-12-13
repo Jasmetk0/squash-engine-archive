@@ -13,6 +13,7 @@ import tempfile
 
 import collector
 import dashboard
+import edits
 import ledger
 import rescue
 import vaultgit
@@ -72,6 +73,8 @@ def sync(root, token, requests, max_mib):
     result={"paused":False,"failures":[]}
     with closing(ledger.Ledger(root)) as store:
         api=collector.Client(store,requests,token)
+        edit_budget=min(30,api.limit//15) if token else 0
+        api.limit-=edit_budget
         cap=api.limit
         try:
             api.identify()
@@ -91,7 +94,13 @@ def sync(root, token, requests, max_mib):
             result["paused"]=True
         except (ValueError,TypeError,KeyError):
             result["failures"].append("metadata")
-        result.update(store.report(),requests=api.used,response_bytes=api.received)
+        if edit_budget and api.authorized:
+            try:
+                result["edits"]=edits.collect(store,token,edit_budget)
+            except (ValueError,TypeError,KeyError):
+                result["failures"].append("edit_history")
+        result.update(store.report(),requests=api.used+result.get("edits",{}).get("requests",0),
+                      response_bytes=api.received+result.get("edits",{}).get("response_bytes",0))
     # Anonymous Git capture never inherits the REST credential.
     try:
         result["git"]=vaultgit.capture(root)
