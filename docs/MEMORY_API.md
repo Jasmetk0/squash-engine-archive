@@ -1,0 +1,41 @@
+# Project Memory pro Work a Codex
+
+Rozhraní v1 čte veřejné indexy v ověřené kopii **squash-engine-archive**. Nevyžaduje API token, model ani vektorovou databázi. Při prvním použití nebo po změně snímků aktualizuj místní reference v kořeni tohoto archivu. Příkaz nic nepublikuje.
+
+~~~powershell
+git -c http.followRedirects=false fetch --no-tags https://github.com/Jasmetk0/squash-engine-archive.git "refs/heads/history:refs/remotes/origin/history" "refs/heads/statistics:refs/remotes/origin/statistics" "refs/heads/conversations:refs/remotes/origin/conversations" "refs/heads/events:refs/remotes/origin/events"
+python -B project_memory.py packet --number 2169 --budget 4096 --limit 5
+~~~
+
+Každý dotaz vrátí jeden řádek JSON. Pole `source` identifikuje archiv, `evidence` uvádí SHA snímku, soubor a čas dokončení pozorování v UTC. Položka obsahuje tabulku, fyzické číslo řádku a hodnoty původního veřejného řádku jako řetězce. Čas události se může lišit od času snímku. Jednotlivé větve mohou mít různá data pozorování. Ověření SHA-256 proti manifestu v témže commitu kontroluje konzistenci. Používej důvěryhodnou kopii Git a ověřené reference.
+
+## Krátké dotazy
+
+~~~powershell
+python -B project_memory.py coverage --budget 8192 --limit 10
+python -B project_memory.py daily --since 2026-10-05 --until 2026-10-05
+python -B project_memory.py timeline --number 2169
+python -B project_memory.py conversations --number 2169 --field kind=review
+python -B project_memory.py events --field type=force_push
+python -B project_memory.py unmerged --since 2026-11-01
+python -B project_memory.py benchmarks --field operation=save --limit 3
+python -B project_memory.py reports --field status=unparsed
+python -B project_memory.py runs --run 23940300387
+python -B project_memory.py expiry --limit 3
+python -B project_memory.py refs --field kind=pull_head
+python -B project_memory.py commits --limit 4
+~~~
+
+- `--sha` přijímá přesně 40 malých hexadecimálních znaků. U běhů porovnává hlavičkové SHA, u událostí oba konce změny, u PR hlavičkové SHA a skutečné začlenění, u reportů a měření commit nebo blob.
+- `--field` je jediná přesná podmínka sloupec=hodnota nad vybranou tabulkou. Filtr `--since` a `--until` zahrnuje oba mezní dny UTC. U PR a běhů rozhoduje datum vytvoření, u měření čas zařazení reportu do Git, u expirací datum expirace. Řádky bez data se při časovém filtru vynechají.
+- `packet` spojuje PR či Issue s diskusí a událostmi podle čísla. Výběr testů a měření používá pouze shodu uloženého SHA s hlavičkou nebo sloučením PR. Zahrnuje omezenou podmnožinu vazeb. Shoda SHA s reportem sama neurčuje měřenou revizi. Pro konkrétní soubory a změny použij místní `archive.py related` a obnovenou kopii Git.
+- `unmerged` vybírá PR zavřená bez zaznamenaného sloučení. Neprokazuje, že nápad nebyl převzat jinou cestou. `coverage` počítá řádky indexu. Stav originálů je neznámý. `runs` zobrazuje poslední pozorovaný pokus. `expiry` vychází z časově omezeného soupisu.
+- Pořadí odpovídá řádkům snímků. `--limit` povoluje 1 až 100 řádků, `--budget` 512 až 65 536 bajtů včetně hlavičky a LF. Výchozí hodnoty jsou 5 a 4 096. Další stránku získáš opakováním dotazu s `--cursor` a hodnotou `next`. Hodnota null znamená konec. Po změně snímku nebo filtrů začni od první stránky. Pokud se nevejde ani jeden záznam, program odmítne požadavek bez výpisu dat. Zvětši limit bajtů.
+
+## Soukromá volba code
+
+Volání `project_memory.py code --symbol score --limit 3` vyžaduje sestavený [lokální index Git](GIT_INDEX.md). Spouštěj jej z chráněného obnoveného bare repozitáře s absolutní cestou ke skriptu archivu. Přijímá i `--path`, `--sha`, časový interval a stránkování. Výsledky mohou obsahovat neveřejné názvy cest a symbolů. Nepředávej je automaticky žádné službě. Pro webový Work použij prověřený veřejný JSON nebo konkrétní snímek, soubor a řádky z pole evidence.
+
+## Reprodukovatelné měření
+
+Spusť `python -B memory_measure.py` v kopii archivu s aktuálními čtyřmi referencemi. Pořadí scénářů je PR 2169, balíček pro PR 2169, den 5. října 2026, běh 23940300387, přepisy větví, operace save, zavřená nesloučená PR a pokrytí. `input_bytes` měří úplné TSV příslušných tabulek. `output_bytes` měří přenositelný JSON první stránky včetně LF. Pole `more` upozorňuje na pokračování. `load_us` zahrnuje místní Git, ověření dat a přípravu snímku, `query_us` výběr a serializaci. Jde o bajty, bez převodu na tokeny. Výběr výrazně omezuje objem předávaných dat. Místní proces stále načítá potřebné tabulky celé.

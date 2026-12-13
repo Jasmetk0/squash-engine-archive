@@ -21,6 +21,14 @@ def tab(root,name):
         yield from csv.DictReader(stream,delimiter="\t")
 
 
+def valid_measurement_unit(metric, unit):
+    if unit == "ns":
+        return metric in ("wall", "cpu")
+    if unit == "MB":
+        return metric in ("rss", "peak_rss", "max_rss", "final_rss")
+    return unit in ("s","ms","bytes","KiB","MiB","GiB")
+
+
 def statistics(root,stats):
     start=date.fromisoformat(stats["first"])
     counts=Counter()
@@ -62,7 +70,7 @@ def statistics(root,stats):
         item=catalog[blob]
         require(item["commit_sha"]==row["commit_sha"] and row["committer_unix"]==item["committer_unix"])
         require(row["operation"] in b.OPS or row["operation"] in ("read","unspecified"))
-        require(row["unit"] in ("s","ms","bytes","KiB","MiB","GiB"))
+        require(valid_measurement_unit(row["metric"], row["unit"]))
         require(re.fullmatch("[a-z0-9_]{1,48}",row["metric"]))
         require(re.fullmatch(r"[0-9]+(?:\.[0-9]+)?",row["value"]))
         require(Decimal(row["value"])>=0 and all(row[k].isdecimal() for k in ("line","ordinal","players","week")))
