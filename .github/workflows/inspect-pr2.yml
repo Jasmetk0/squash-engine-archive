@@ -1,0 +1,27 @@
+name: Inspect archive PR 2 check locations
+on:
+  push:
+    branches: ['audit/pr2-checks-11321c1']
+permissions:
+  checks: read
+jobs:
+  locations:
+    if: github.repository == 'Jasmetk0/squash-engine-archive' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Show only public archive file locations and rule numbers
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api 'repos/Jasmetk0/squash-engine-archive/check-runs/151256327560/annotations?per_page=100' | python3 -c '
+          import json, re, sys
+          allowed = set([".github/workflows/evidence.yml",".github/workflows/history.yml",".github/workflows/reconcile.yml",".github/workflows/verify.yml","README.md","activity.py","archive.py","benchmark_index.py","census.py","conversation_store.py","daily.py","discussions.py","docs/ARCHIVE_PHASE_2.md","docs/COVERAGE.md","docs/MASTER.md","docs/ROADMAP.md","evidence.py","full_runs.py","lookup.py","repair_discussions.py","sync_graph.py","tests/test_activity.py","tests/test_benchmark_index.py","tests/test_boundary.py","tests/test_compact.py","tests/test_conversation_store.py","tests/test_daily.py","tests/test_discussions.py","tests/test_evidence.py","tests/test_full_runs.py","tests/test_repair_discussions.py","tests/test_sync_graph.py","tests/test_urgent.py","tests/test_verify_evidence.py","urgent.py","verify_evidence.py","windows/Check-FirstBatch.ps1","windows/PRIORITY.md","windows/Test-Urgent.ps1","windows/URGENT.md","windows/Urgent.ps1"])
+          for x in json.load(sys.stdin):
+              path = x.get("path")
+              rules = set(re.findall(r"\bS[0-9]{3,6}\b", str(x)))
+              level = x.get("annotation_level")
+              if path in allowed and level in ("failure", "warning", "notice"):
+                  print("location", path, int(x["start_line"]), level, sorted(rules))
+          '
