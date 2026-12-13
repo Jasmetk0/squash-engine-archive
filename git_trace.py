@@ -8,7 +8,7 @@ import sys
 from vaultgit import _check, _git
 
 
-def trace(repo, path, *, revision=None, function=None, lines=None, limit=10):
+def trace(repo, path, *, revision=None, function=None, lines=None, evidence=False, limit=10):
     _check(isinstance(path, str) and 0 < len(path) <= 1024 and 1 <= limit <= 100)
     _check(not path.startswith(("/", "-")) and not any(x in path for x in ("\\", ":", "\0", "\n", "\r")))
     _check(not set(path.split("/")) & {"", ".", ".."})
@@ -19,6 +19,34 @@ def trace(repo, path, *, revision=None, function=None, lines=None, limit=10):
     args = ["--literal-pathspecs", "log", "--no-show-signature", "--no-ext-diff",
             "--no-textconv", "--no-patch", "--format=%H%x09%ct", "-n", str(limit)]
     result = {}
+    if evidence:
+        import benchmark_index
+        _check(revision is not None)
+        key = revision + ":" + path
+        _check(_git(repo, "cat-file", "-t", key).strip() == b"blob")
+        _check(int(_git(repo, "cat-file", "-s", key)) <= benchmark_index.LIMIT)
+        blob = _git(repo, "rev-parse", "--verify", key).strip().decode("ascii")
+        text = _git(repo, "cat-file", "blob", blob).decode("utf-8-sig")
+        _check("\0" not in text)
+        name = path.encode().lower()
+        hints = list(benchmark_index.categories(name))
+        proof = dict(commit=revision, blob=blob, path_hints=hints,
+                     measures=[], markers=[], invalid_records=0)
+        if "benchmark" in hints:
+            for line, ordinal, measurement in benchmark_index.measures(text, name, proof):
+                if len(proof["measures"]) >= limit:
+                    proof["more_measures"] = True
+                    break
+                proof["measures"].append([line, ordinal, *map(str, measurement)])
+        if "docs" in hints:
+            for n, line in enumerate(text.splitlines(), 1):
+                match = re.search(r"\b(DECIDED|OPEN|PROVISIONAL|DEFERRED|TARGET|LATER)\b", line)
+                if match:
+                    if len(proof["markers"]) >= limit:
+                        proof["more_markers"] = True
+                        break
+                    proof["markers"].append([n, match[1]])
+        result["evidence"] = proof
     if lines is not None:
         _check(re.fullmatch("[1-9][0-9]{0,7},[1-9][0-9]{0,7}", lines))
         start, end = map(int, lines.split(","))
@@ -58,6 +86,7 @@ def main():
     parser.add_argument("--revision")
     parser.add_argument("--function")
     parser.add_argument("--lines")
+    parser.add_argument("--evidence", action="store_true")
     parser.add_argument("--limit", type=int, default=10)
     args = parser.parse_args()
     print(json.dumps(trace(Path.cwd(), **vars(args)), ensure_ascii=True))

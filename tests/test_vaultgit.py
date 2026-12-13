@@ -82,6 +82,37 @@ class GitVaultTests(unittest.TestCase):
         with self.assertRaises(git.VaultError):
             git_trace.trace(self.destination, "../file")
 
+    def test_link_evidence_to_exact_blob_and_revision(self):
+        doc = b"# DECIDED\n| Operation | Wall (s) |\n| --- | --- |\n| save | 4.2 |\n"
+        oid = self.run_git("hash-object", "-w", "--stdin", data=doc)
+        name = "ARCHITECTURE_BENCHMARK.md"
+        tree = self.run_git("mktree", data=f"100644 blob {oid}\t{name}\n".encode())
+        commit = self.run_git("commit-tree", tree, "-m", "proof")
+        proof = git_trace.trace(self.origin, name, revision=commit, evidence=True)["evidence"]
+        self.assertEqual(proof["blob"], oid)
+        self.assertEqual(proof["markers"], [[1, "DECIDED"]])
+        self.assertIn("architecture", proof["path_hints"])
+        self.assertEqual(proof["measures"][0][:3], [4, 1, "save"])
+        with self.assertRaises(git.VaultError):
+            git_trace.trace(self.origin, name, evidence=True)
+
+    def test_baseline_corruption_does_not_block_current_refs(self):
+        cache = self.root / "metadata"
+        cache.mkdir()
+        (cache / "baseline-20652.tsv").write_bytes(b"bad")
+        with self.assertRaises(git.VaultError):
+            history_targets.baseline(cache)
+        fallback = git.capture(self.root, candidates=[self.one], include_baseline=True)
+        self.assertEqual((fallback["baseline_ids"], fallback["commits"]), (0, 1))
+        with patch.object(history_targets, "baseline", return_value=[self.one]):
+            summary = git.capture(self.root, include_baseline=True)
+        self.assertEqual((summary["baseline_ids"], summary["fetch_requests"]), (1, 0))
+
+    def test_missing_retry_rotation(self):
+        self.assertEqual(git._retry_order(["a","b","c","d"], ["a","b","c"], 1),
+                         ["d","b","c","a"])
+        self.assertEqual(git._retry_order(["d"], ["b"], 4), ["d"])
+
     def test_unknown_object_isolated_and_retry_bounded(self):
         old = self.commit("discarded", self.one)
         missing = "a" * 40

@@ -82,7 +82,7 @@ def links(family, ident, row, uri):
                               ("base", (row.get("base") or {}).get("sha")),
                               ("merge_field", row.get("merge_commit_sha"))):
                 if sha:
-                    yield dict(id=f"pull:{number}:{role}", kind="pull_pointers", root=number,
+                    yield dict(id=f"pull:{number}:{role}", kind="pull_pointers", root=number, role=role,
                                title=f"item {number} {role}", commit=sha, merged=row.get("merged"))
     elif family in ("runs","artifacts"):
         ref = row if family == "runs" else row.get("workflow_run") or {}
@@ -129,3 +129,50 @@ def summary(store):
     counts["unread_details"] = db.execute("""SELECT count(*) FROM queue
         WHERE family IN ('jobs','attempts','reviews','files','pull_commits') AND last=0""").fetchone()[0]
     return counts
+
+
+def related(store, number, limit=10):
+    """Bounded private lookup. A shared hash is evidence of a link, not causation."""
+    from benchmark_index import categories
+    ledger.require(type(number) is int and number > 0 and 1 <= limit <= 100)
+    db = store.db
+    # Retain version-specific references for superseded PR heads as well.
+    db.execute("""CREATE INDEX IF NOT EXISTS origin_root ON version(json_extract(doc,'$.root'))
+                  WHERE family='origin_links'""")
+    db.execute("""CREATE INDEX IF NOT EXISTS origin_commit ON version(json_extract(doc,'$.commit'))
+                  WHERE family='origin_links'""")
+    db.execute("""CREATE INDEX IF NOT EXISTS origin_run ON version(json_extract(doc,'$.run_id'))
+                  WHERE family='origin_links'""")
+    db.commit()
+    sql = """
+    WITH roots AS (
+        SELECT id,doc FROM version WHERE family='origin_links' AND json_extract(doc,'$.root')=?
+    ), pointers AS (
+        SELECT DISTINCT json_extract(doc,'$.commit') AS oid FROM roots
+        WHERE json_extract(doc,'$.kind')!='pull_pointers' OR json_extract(doc,'$.role')!='base'
+    ), matches AS (
+        SELECT id,doc FROM version WHERE family='origin_links'
+        AND json_extract(doc,'$.kind') IN ('runs','artifacts')
+        AND (json_extract(doc,'$.commit') IN (SELECT oid FROM pointers WHERE oid IS NOT NULL)
+             OR EXISTS (SELECT 1 FROM json_each(doc,'$.pulls') WHERE value=?))
+    ), allrows AS (
+        SELECT * FROM roots UNION SELECT * FROM matches
+        UNION SELECT id,doc FROM version WHERE family='origin_links'
+        AND json_extract(doc,'$.kind')='step' AND json_extract(doc,'$.run_id') IN
+            (SELECT json_extract(doc,'$.run_id') FROM matches)
+    )
+    SELECT id,doc FROM allrows ORDER BY id DESC
+    """
+    result = {}
+    for version, doc in db.execute(sql, (number, number)):
+        row = json.loads(doc)
+        kind = row["kind"]
+        group = result.setdefault(kind, dict(versions=0, items=[]))
+        group["versions"] += 1
+        if len(group["items"]) >= limit:
+            continue
+        row["version_id"] = version
+        if row.get("path"):
+            row["path_hints"] = list(categories(row["path"].encode().lower()))
+        group["items"].append(row)
+    return dict(number=number, groups=result)

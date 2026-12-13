@@ -120,3 +120,22 @@ class OriginalEvidence(unittest.TestCase):
         self.assertEqual(origins3.materialize(self.store)["artifacts"],1)
         self.assertEqual(len(self.store.search("run 12")),2)
         self.assertEqual(len(self.store.search("b"*40)),2)
+
+    def test_related_across_runs_steps_history_and_paths(self):
+        self.put("pulls/5", "pull_details", dict(number=5, id=85, head={"sha":"a"*40},
+                                               base={"sha":"b"*40}))
+        self.put("pulls/5/files", "files", [
+            dict(filename="docs/ARCHITECTURE.md",sha="f"*40),
+            dict(filename="benchmarks/w1.json",sha="d"*40),
+            dict(filename="tests/test_replay.py",sha="e"*40)])
+        self.put("actions/runs", "runs", [dict(id=11,head_sha="a"*40),dict(id=12,head_sha="b"*40)])
+        self.put("actions/runs/11/jobs", "jobs", [
+            dict(id=14,run_id=11,steps=[dict(number=1,name="check")])])
+        origins3.materialize(self.store)
+        groups=origins3.related(self.store,5)["groups"]
+        self.assertEqual(groups["runs"]["versions"],1)
+        self.assertEqual(groups["step"]["items"][0]["job_id"],14)
+        hints={tag for row in groups["files"]["items"] for tag in row["path_hints"]}
+        self.assertTrue({"architecture","benchmark","tests"} <= hints)
+        self.assertEqual(len(origins3.related(self.store,5,1)["groups"]["files"]["items"]),1)
+        self.assertEqual(origins3.related(self.store,6)["groups"],{})

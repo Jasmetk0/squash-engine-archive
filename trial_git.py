@@ -6,6 +6,7 @@ from pathlib import Path
 import shutil
 import tempfile
 
+import archive
 import history_targets as targets
 import vaultgit as git
 
@@ -16,17 +17,25 @@ def trial():
         home = Path(work)
         root = home / "primary"
         root.mkdir(mode=0o700)
-        selected = targets.OLDER + targets.LATER
+        # Reconcile the entire independently recorded baseline without
+        # trusting a mutable branch name, checking out files or running code.
+        baseline = targets.baseline(home)
+        git._check(baseline == targets.baseline(home))
+        selected = targets.OLDER + targets.LATER + baseline
         stats = git.capture(root, candidates=selected)
         print(json.dumps({k: v for k, v in stats.items() if type(v) is int}), flush=True)
         copy = home / "copy"
-        shutil.copytree(root, copy)
+        first = archive.duplicate(root, copy)
         shutil.rmtree(root)
+        replay = home / "replay"
+        second = archive.duplicate(copy, replay, restore=True)
+        git._check(first["manifest_sha256"] == second["manifest_sha256"])
         bare = home / "offline.git"
-        restored = git.restore(copy, bare)
+        restored = git.restore(replay, bare)
         git._check(restored["snapshot"] == stats["snapshot"])
         objects = git._inventory(bare)
         counts = Counter(objects.values())
+        original = git._present(bare, baseline)
         older = git._present(bare, targets.OLDER)
         later = git._present(bare, targets.LATER)
         # Re-read the complete root tree of every historical commit and
@@ -49,10 +58,11 @@ def trial():
                         blobs.add(blob)
                     checked += 1
                     break
-        print(json.dumps(dict(older=len(older), later=len(later), root_trees=len(trees),
+        print(json.dumps(dict(baseline=len(original), backup_files=first["files"], older=len(older), later=len(later), root_trees=len(trees),
                               versions_read=checked, distinct_sample_blobs=len(blobs),
                               temporary_copy_verified=1, **counts)), flush=True)
-        git._check(len(older) == len(targets.OLDER))
+        git._check(len(older) == len(targets.OLDER) and len(later) == len(targets.LATER)
+                   and len(original) == len(baseline))
 
 
 if __name__ == "__main__":

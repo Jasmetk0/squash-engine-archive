@@ -461,3 +461,36 @@ def candidates(db):
             if isinstance(oid, str) and re.fullmatch("[0-9a-f]{40}", oid) and oid != "0"*40:
                 result[oid] = None
     return list(result)
+
+
+BASELINE = "49c0954d7801f53fa2b9f410601c28a0d39c3c23"
+SHA256 = "a49fc827598a5fe4c49c21c2a2a15a0cfd720476d49405ac4e2441e390ba1f4b"
+
+
+def baseline(home):
+    """Use a pinned public graph even if the source loses more branch tips."""
+    import hashlib
+    import tempfile
+    from pathlib import Path
+    import ledger
+    import vaultgit as git
+    path = home / "baseline-20652.tsv"
+    git._check(not git._link(path))
+    cached = path.exists()
+    if cached:
+        git._check(path.is_file() and path.stat().st_size == 2010383)
+        data = path.read_bytes()
+    else:
+        with tempfile.TemporaryDirectory(dir=home, prefix=".pending-") as work:
+            repo = Path(work)
+            git._git(repo, "init", "--bare", "--template=")
+            git._git(repo, "fetch", "--quiet", "--no-tags", "--depth=1",
+                     "--no-recurse-submodules", "https://github.com/Jasmetk0/squash-engine-archive.git",
+                     BASELINE, protocol="https", timeout=180)
+            data = git._git(repo, "cat-file", "blob", BASELINE + ":commits.tsv")
+    git._check(hashlib.sha256(data).hexdigest() == SHA256)
+    ids = [row.split("\t")[0] for row in data.decode("ascii").splitlines()[1:]]
+    git._check(len(ids) == len(set(ids)) == 20652)
+    if not cached:
+        ledger.atomic(path, data)
+    return ids

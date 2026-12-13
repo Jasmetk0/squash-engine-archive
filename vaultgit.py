@@ -334,6 +334,17 @@ def _present(repo, candidates):
     return {oid for oid, row in zip(candidates, lines) if row == oid + " commit"}
 
 
+def _retry_order(targets, unresolved, cycle):
+    # New evidence first. Share a bounded fallback among gaps across 6h cycles.
+    old = set(unresolved)
+    fresh = [x for x in targets if x not in old]
+    retry = [x for x in targets if x in old]
+    if not retry:
+        return fresh
+    offset = cycle % len(retry)
+    return fresh + retry[offset:] + retry[:offset]
+
+
 def _recover(repo, targets, limit):
     # Fetch only public, already observed commit IDs. No source refs are modified.
     initial = _present(repo, targets)
@@ -366,8 +377,17 @@ def _recover(repo, targets, limit):
     return sorted(found - initial), sorted(set(targets) - found), requests
 
 
-def capture(root: Path, *, candidates=(), limit=32) -> dict:
+def capture(root: Path, *, candidates=(), limit=32, include_baseline=False) -> dict:
     """Refresh anonymous public refs. Never push, checkout, or execute source."""
+    if include_baseline:
+        from history_targets import baseline
+        try:
+            census = baseline(_private(Path(root) / "metadata"))
+        except (VaultError, OSError):
+            # Keep current refs and later candidates recoverable on a cache miss.
+            census = []
+        result = capture(root, candidates=[*candidates, *census], limit=limit)
+        return dict(result, baseline_ids=len(census))
     targets = list(dict.fromkeys(candidates))
     _check(0 <= limit <= 100 and all(re.fullmatch(r"[0-9a-f]{40}", oid)
                                    and oid != "0"*40 for oid in targets))
@@ -394,6 +414,9 @@ def capture(root: Path, *, candidates=(), limit=32) -> dict:
             # One more read to allow a branch to advance during a long fetch.
             refs, head = _advertised(repo)
             _check(fetched == refs)
+        if entries and previous.get("unresolved"):
+            targets = _retry_order(targets, previous["unresolved"],
+                                   int(datetime.now(timezone.utc).timestamp()) // 21600)
         recovered, missing, requests = _recover(repo, targets, limit)
         coverage = dict(candidates=len(targets), recovered_now=len(recovered),
                         missing=len(missing), fetch_requests=requests) if targets else {}
