@@ -1,7 +1,7 @@
-# PR a Issues · struktura diskusí
+# Diskuse, recenze a dostupné úpravy
 
-[Index](conversations.tsv) obsahuje 2150 PR a 23 Issues. Zahrnuje 258 diskusních komentářů, 450 recenzí, 320 vláken, 320 řádkových komentářů a 3132 událostí úprav. Počet hlášených mezer je 22. Omezení u nadřazené položky ovlivňuje i známé počty podřízených položek.
+Základ tvoří pozorování z 2026-12-13T20:57:55Z. Další průchod z 2026-12-13T21:08:38Z znovu načetl 34 položek s možným pokračováním včetně všech jejich podřízených stránek. Celkem 2150 PR, 23 Issues, 258 komentářů, 459 recenzí, 828 vláken, 828 řádkových komentářů a 3170 dostupných záznamů historie úprav.
 
-Sloupec parent odkazuje na číslo row v témže souboru. ID 0 označuje chybějící veřejný číselný identifikátor. Čas je UTC, pomlčka značí neznámou hodnotu. Počet editací −1 znamená nedostupnou historii. Viditelné události neprokazují úplnou historii původního znění. Veřejný index neobsahuje autory ani text.
+[Strom diskusí](conversations.tsv) · [Metriky](metrics.json) · [Kontrola](SHA256SUMS)
 
-[Stav sběru](metrics.json) · [SHA-256](SHA256SUMS)
+Parent je číslo řádku row v této verzi. ID 0 značí nedostupné číselné ID. Časy jsou v UTC. Index neobsahuje autory ani původní znění. Úpravy mohou zahrnovat vznik obsahu, starší a skryté revize mohou chybět.
