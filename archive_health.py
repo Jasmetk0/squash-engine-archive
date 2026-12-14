@@ -148,6 +148,93 @@ def load(repo, ref, dataset):
     return data
 
 
+HISTORY_DEPTH = 16
+
+
+def run_contract(files):
+    meta = checked('history', files)
+    data = {}
+    needed = set()
+    for row in rows(files, 'runs.tsv', 1):
+        rid, workflow, sha = row['id'], row['workflow_id'], row['head_sha']
+        number = row['run_attempt']
+        require(all(re.fullmatch(r'[1-9][0-9]{0,18}', x) for x in (rid, workflow, number)))
+        require(re.fullmatch(r'[0-9a-f]{40}', sha) and rid not in data)
+        n = int(number)
+        require(0 < n <= 10000 and len(needed) + n <= 1000000)
+        data[rid] = (workflow, sha, n)
+        needed.update((rid, k) for k in range(1, n))
+    require(len(data) == meta['runs']['row_count'])
+    return data, needed
+
+
+def attempt_contract(attempts, linked_history, latest_history):
+    """Check exact pair identities against the cited history cut, not current counts."""
+    meta = checked('attempts', attempts)
+    linked, expected = run_contract(linked_history)
+    latest, latest_expected = run_contract(latest_history)
+    observed = {}
+    for row in rows(attempts, 'attempts.tsv'):
+        rid, workflow, number = row['id'], row['workflow_id'], row['run_attempt']
+        sha = row['head_sha']
+        require(all(re.fullmatch(r'[1-9][0-9]{0,18}', x) for x in (rid, workflow, number)))
+        require(re.fullmatch(r'[0-9a-f]{40}', sha) and int(number) <= 10000)
+        key = (rid, int(number))
+        require(key not in observed)
+        observed[key] = (workflow, sha)
+        if key in expected:
+            require(observed[key] == linked[rid][:2])
+    unresolved = expected - observed.keys()
+    prior_only = observed.keys() - expected
+    for name, count in (('latest', len(linked)), ('expected', len(expected)),
+                        ('records', len(observed)), ('unresolved', len(unresolved)),
+                        ('prior_only', len(prior_only))):
+        reported = meta.get(name, 0) if name == 'prior_only' else meta[name]
+        require(type(reported) is int and reported == count)
+    issues = {}
+    if unresolved:
+        issues['linked_attempts_unresolved'] = len(unresolved)
+    missing = linked.keys() - latest.keys()
+    regressed = expected - latest_expected
+    inconsistent = sum(linked[rid][:2] != latest[rid][:2] for rid in linked.keys() & latest.keys())
+    if missing:
+        issues['linked_runs_identity_loss'] = len(missing)
+    if regressed:
+        issues['linked_attempt_pairs_identity_loss'] = len(regressed)
+    if inconsistent:
+        issues['linked_run_metadata_identity_loss'] = inconsistent
+    return {'issues': issues, 'observations': {
+        'linked_runs': len(linked), 'linked_expected_pairs': len(expected),
+        'linked_verified_pairs': len(expected & observed.keys()),
+        'linked_unresolved_pairs': len(unresolved), 'prior_only_pairs': len(prior_only),
+        'latest_expected_pairs': len(latest_expected),
+        'new_pairs_since_linked_history': len(latest_expected - expected),
+        'latest_outstanding_pairs': len(latest_expected - observed.keys())}}
+
+
+def check_attempt_link(repo, report):
+    history, attempts = report['history'], report['attempts']
+    require('sha' in history and 'sha' in attempts)
+    files = load(repo, attempts['sha'], 'attempts')
+    pin = checked('attempts', files)['history']
+    require(isinstance(pin, str) and re.fullmatch(r'[0-9a-f]{40}', pin))
+    if attempts['bootstrap']:
+        require(pin == attempts['parent'])
+    chain = git(repo, 'rev-list', '--first-parent', f'--max-count={HISTORY_DEPTH}',
+                history['sha']).decode('ascii').splitlines()
+    if pin not in chain:
+        # A long outage can exceed the bounded Git window. Do not fetch arbitrary
+        # commit IDs from metrics or mistake a shallow boundary for a proven rewrite.
+        return {'issues': {'history_link_outside_window': 1},
+                'observations': {'linked_history': pin, 'checked_depth': len(chain)}}
+    current = load(repo, history['sha'], 'history')
+    pinned = current if pin == history['sha'] else load(repo, pin, 'history')
+    result = attempt_contract(files, pinned, current)
+    result['observations'].update(linked_history=pin, current_history=history['sha'],
+                                  history_snapshots_behind=chain.index(pin), checked_depth=len(chain))
+    return result
+
+
 def schedule_status(runs, now):
     report, issues = {}, {}
     for workflow, hours in PERIODS.items():
@@ -210,7 +297,8 @@ def main():
         for dataset in FILES:
             try:
                 ref = 'refs/heads/' + dataset
-                git(repo, 'fetch', '--depth=2', '--no-tags', '--no-recurse-submodules', URL, ref + ':' + ref)
+                depth = HISTORY_DEPTH if dataset == 'history' else 2
+                git(repo, 'fetch', f'--depth={depth}', '--no-tags', '--no-recurse-submodules', URL, ref + ':' + ref)
                 sha = git(repo, 'rev-parse', ref).decode().strip()
                 commit = git(repo, 'cat-file', '-p', sha).split(b'\n\n', 1)[0]
                 parents = [line[7:].decode('ascii') for line in commit.splitlines() if line.startswith(b'parent ')]
@@ -226,6 +314,10 @@ def main():
                 report[dataset] = dict(result, sha=sha, parent=parent, bootstrap=previous is None)
             except (ValueError, KeyError, TypeError, UnicodeError, StopIteration, OSError, subprocess.SubprocessError) as exc:
                 report[dataset] = {'issues': {'check_failed': type(exc).__name__}}
+        try:
+            report['attempts_linkage'] = check_attempt_link(repo, report)
+        except (ValueError, KeyError, TypeError, UnicodeError, StopIteration, OSError, subprocess.SubprocessError) as exc:
+            report['attempts_linkage'] = {'issues': {'check_failed': type(exc).__name__}}
     try:
         report['scheduler'] = check_schedule(now)
     except (ValueError, KeyError, TypeError, OSError) as exc:

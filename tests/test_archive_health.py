@@ -115,6 +115,57 @@ class Health(unittest.TestCase):
             self.assertEqual(h.exit_code(report, report_only=True), 1)
             del report['history']['issues'][issue]
 
+    def link_data(self, latest=False, bad_head=False, duplicate=False, unresolved=0):
+        header = 'id\tworkflow_id\trun_attempt\thead_sha\n'
+        sha = 'a' * 40
+        hist = '1\t10\t3\t' + sha + '\n2\t20\t1\t' + sha + '\n'
+        linked = snapshot('history', {'runs': {'row_count': 2}}, {
+            'runs.tsv': '#runs-v1\t0\t2\n' + header + hist})
+        newer = snapshot('history', {'runs': {'row_count': 3}}, {
+            'runs.tsv': '#runs-v1\t0\t3\n' + header + hist + '3\t30\t2\t' + sha + '\n'})
+        pairs = '1\t10\t1\t' + ('b' * 40 if bad_head else sha) + '\n'
+        if not unresolved:
+            pairs += '1\t10\t2\t' + sha + '\n'
+        if duplicate:
+            pairs += '1\t10\t1\t' + sha + '\n'
+        attempts = snapshot('attempts', {'latest': 2, 'expected': 2,
+                            'records': 2 - unresolved, 'unresolved': unresolved}, {
+                            'attempts.tsv': header + pairs})
+        return attempts, linked, newer if latest else linked
+
+    def test_exact_attempt_link_and_live_lag(self):
+        result = h.attempt_contract(*self.link_data(latest=True))
+        self.assertEqual(result['issues'], {})
+        self.assertEqual(result['observations']['linked_verified_pairs'], 2)
+        self.assertEqual(result['observations']['latest_outstanding_pairs'], 1)
+        self.assertEqual(result['observations']['new_pairs_since_linked_history'], 1)
+
+    def test_attempt_link_rejects_wrong_head_and_duplicate(self):
+        for kwargs in ({'bad_head': True}, {'duplicate': True}):
+            with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
+                h.attempt_contract(*self.link_data(**kwargs))
+
+    def test_attempt_link_reports_real_missing_pair(self):
+        result = h.attempt_contract(*self.link_data(unresolved=1))
+        self.assertEqual(result['issues'], {'linked_attempts_unresolved': 1})
+        self.assertEqual(result['observations']['linked_verified_pairs'], 1)
+
+    def test_attempt_link_rejects_count_mismatch(self):
+        attempts, linked, latest = self.link_data()
+        data = snapshot('attempts', {'latest': 2, 'expected': 2, 'records': 2,
+                         'unresolved': 1}, {'attempts.tsv': attempts['attempts.tsv'].decode('ascii')})
+        with self.assertRaises(ValueError):
+            h.attempt_contract(data, linked, latest)
+
+    def test_attempt_link_detects_lost_run_and_regressed_attempt_count(self):
+        attempts, linked, _ = self.link_data()
+        latest = snapshot('history', {'runs': {'row_count': 1}}, {
+            'runs.tsv': '#runs-v1\t0\t1\nid\tworkflow_id\trun_attempt\thead_sha\n1\t10\t2\t'
+                        + 'a' * 40 + '\n'})
+        result = h.attempt_contract(attempts, linked, latest)
+        self.assertEqual(result['issues'], {'linked_runs_identity_loss': 1,
+                                             'linked_attempt_pairs_identity_loss': 1})
+
     def test_git_tree_only_and_manifest(self):
         with tempfile.TemporaryDirectory() as work:
             repo = Path(work)
