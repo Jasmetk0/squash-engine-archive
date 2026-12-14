@@ -462,13 +462,18 @@ def capture(root: Path, *, candidates=(), limit=32, include_baseline=False) -> d
         return dict(_summary(entries + [(folder, record)]), **coverage)
 
 
-def verify(root: Path) -> dict:
-    """Check all checksums, replay independently, and run a full strict fsck."""
+def verify(root: Path, *, candidates=None) -> dict:
+    """Check checksums, replay independently, and optionally prove commit coverage."""
     with _locked(root) as path, TemporaryDirectory(dir=path, prefix=".pending-") as work:
         entries = _history(path)
         _check(entries)
-        _replay(Path(work), entries, restore=True)
-        return _summary(entries)
+        objects = _replay(Path(work), entries, restore=True)
+        result = _summary(entries)
+        if candidates is not None:
+            targets = set(candidates)
+            result.update(candidates=len(targets),
+                          missing=sum(objects.get(oid) != "commit" for oid in targets))
+        return result
 
 
 def restore(root: Path, destination: Path) -> dict:
