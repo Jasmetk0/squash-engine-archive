@@ -134,6 +134,7 @@ class ChainAudit(unittest.TestCase):
         report, inventory = h.replay(self.repo, root=root, tip=tip)
         self.assertEqual(inventory["observed"], frozenset((A,B,C)))
         self.assertEqual(inventory["latest"], frozenset((A,C)))
+        self.assertEqual(inventory["snapshots"], (root,tip))
         self.assertIsNone(inventory["baseline"])
         self.assertEqual(len(inventory["observed"] | set(inventory["pinned"])),
                          report["graph_union_plus_pinned_candidates"])
