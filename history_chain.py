@@ -1,5 +1,6 @@
 """Bounded, offline replay of the public history branch from its known root."""
 import argparse
+import hashlib
 import json
 from pathlib import Path
 import tempfile
@@ -66,9 +67,9 @@ def snapshot_files(repo, sha, directory, remaining):
     return size
 
 
-def audit(archive, *, tip=None, root=ROOT, max_snapshots=128, max_bytes=512 * 1024**2,
+def replay(archive, *, tip=None, root=ROOT, max_snapshots=128, max_bytes=512 * 1024**2,
           missing_limit=0, sha=None):
-    """Audit the archived chain, not the completeness or availability of source objects."""
+    """Return a verified public report and the exact recovery inventory for local use."""
     require(type(max_bytes) is int and 0 < max_bytes <= 2048 * 1024**2, "invalid byte budget")
     require(type(missing_limit) is int and 0 <= missing_limit <= 50, "invalid output limit")
     require(sha is None or objects.oid(sha), "invalid lookup identity")
@@ -81,6 +82,7 @@ def audit(archive, *, tip=None, root=ROOT, max_snapshots=128, max_bytes=512 * 10
     disappeared = set()
     reappeared = set()
     previous_graph = set()
+    baseline = None
     total_bytes = 0
     first_runs = last_runs = versions = 0
     with tempfile.TemporaryDirectory() as work:
@@ -114,12 +116,19 @@ def audit(archive, *, tip=None, root=ROOT, max_snapshots=128, max_bytes=512 * 10
                     seen[oid] = (*value, cut, cut)
                 current.add(oid)
             require(len(current) == result["commits"], "graph count mismatch")
+            if cut == history_targets.BASELINE:
+                with (directory / "commits.tsv").open("rb") as stream:
+                    digest = hashlib.file_digest(stream, "sha256").hexdigest()
+                require(digest == history_targets.SHA256 and len(current) == history_targets.BASELINE_COUNT,
+                        "pinned baseline mismatch")
+                baseline = frozenset(current)
             disappeared.update(previous_graph - current)
             reappeared.update((current - previous_graph) & disappeared)
             previous_graph = current
             previous.write_bytes((directory / "runs.tsv").read_bytes())
     missing = set(seen) - previous_graph
-    legacy = set(history_targets.OLDER + history_targets.LATER)
+    pinned = tuple(dict.fromkeys(history_targets.OLDER + history_targets.LATER))
+    legacy = set(pinned)
     require(all(map(objects.oid, legacy)), "invalid pinned recovery targets")
     report = dict(root=root, tip=tip, snapshots=len(shas), verified_checksums=len(shas)*len(public.FILES),
                   logical_snapshot_bytes=total_bytes, graph_union=len(seen), latest_graph=len(previous_graph),
@@ -140,7 +149,14 @@ def audit(archive, *, tip=None, root=ROOT, max_snapshots=128, max_bytes=512 * 10
         report["missing_sample"] = [record(oid) for oid in sorted(missing)[:missing_limit]]
     if sha is not None:
         report["lookup"] = record(sha)
-    return report
+    inventory = dict(observed=frozenset(seen), latest=frozenset(previous_graph),
+                     pinned=pinned, baseline=baseline)
+    return report, inventory
+
+
+def audit(archive, **options):
+    """Audit the archived chain, not the completeness or availability of source objects."""
+    return replay(archive, **options)[0]
 
 
 def main():
