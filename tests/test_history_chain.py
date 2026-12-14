@@ -127,3 +127,14 @@ class ChainAudit(unittest.TestCase):
         self.assertFalse(result["lookup"]["observed_in_graph"])
         self.assertIsNone(result["lookup"]["first_snapshot"])
         self.assertNotIn("missing_sample", result)
+
+    def test_exact_recovery_inventory_is_not_in_default_report(self):
+        root = self.snapshot([(A, "", 1), (B, A, 2)], [1], [])
+        tip = self.snapshot([(A, "", 1), (C, A, 3)], [1,2], [1])
+        report, inventory = h.replay(self.repo, root=root, tip=tip)
+        self.assertEqual(inventory["observed"], frozenset((A,B,C)))
+        self.assertEqual(inventory["latest"], frozenset((A,C)))
+        self.assertIsNone(inventory["baseline"])
+        self.assertEqual(len(inventory["observed"] | set(inventory["pinned"])),
+                         report["graph_union_plus_pinned_candidates"])
+        self.assertNotIn("inventory", report)
