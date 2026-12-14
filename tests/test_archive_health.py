@@ -1,0 +1,128 @@
+from datetime import datetime, timezone
+import hashlib
+import json
+from pathlib import Path
+import tempfile
+import unittest
+
+import archive_health as h
+
+NOW = datetime(2026, 12, 14, 8, tzinfo=timezone.utc)
+
+
+def snapshot(dataset, metrics, tables):
+    files = {name: b'' for name in h.names(dataset)}
+    files.update({name: text.encode('ascii') for name, text in tables.items()})
+    files['metrics.json'] = json.dumps(metrics).encode('ascii')
+    files['SHA256SUMS'] = ''.join(hashlib.sha256(files[n]).hexdigest() + '  ' + n + '\n'
+                                   for n in sorted(files)).encode('ascii')
+    return files
+
+
+def history(ids, finish='2026-12-14T06:00:00Z', **run_flags):
+    m = {'finished_at': finish, 'runs': dict(row_count=len(ids), failures=0, unknown_min=0)}
+    m['runs'].update(run_flags)
+    return snapshot('history', m, {'runs.tsv': '#runs-v1\t0\t2\nid\n' + '\n'.join(ids) + '\n',
+                                   'commits.tsv': 'commit_sha\nabc\n'})
+
+
+class Health(unittest.TestCase):
+    def test_retained_run_ids(self):
+        old = history(['1'])
+        result = h.assess('history', history(['1', '2']), old, NOW)
+        self.assertEqual(result['issues'], {})
+        self.assertEqual(result['identities']['runs'], 2)
+
+    def test_identity_loss_and_missing_runs(self):
+        result = h.assess('history', history(['2'], unknown_min=3), history(['1']), NOW)
+        self.assertEqual(result['issues'], {'runs_unknown_min': 3, 'runs_identity_loss': 1})
+
+    def test_stale_graph_even_when_run_index_fresh(self):
+        old = history(['1'], '2026-12-13T20:00:00Z')
+        m = json.loads(old['metrics.json'])
+        m['runs_finished_at'] = '2026-12-14T07:00:00Z'
+        data = snapshot('history', m, {k: old[k].decode('ascii') for k in ('runs.tsv', 'commits.tsv')})
+        result = h.assess('history', data, None, NOW)
+        self.assertIn('graph_freshness', result['issues'])
+        self.assertNotIn('runs_freshness', result['issues'])
+
+    def test_corruption_and_extra_file(self):
+        data = history(['1'])
+        data['runs.tsv'] += b'2\n'
+        with self.assertRaises(ValueError):
+            h.checked('history', data)
+        data = history(['1'])
+        data['unexpected.txt'] = b''
+        with self.assertRaises(ValueError):
+            h.checked('history', data)
+
+    def test_events_visibility_is_not_deletion(self):
+        m = {'finish': '2026-12-14T06:00:00Z', 'sources': {g: {'gaps': 0, 'more': 0}
+             for g in ('activity', 'issues', 'feed')}}
+        old = snapshot('events', m, {'events.tsv': 'group\tid\nfeed\t1\n'})
+        new = snapshot('events', m, {'events.tsv': 'group\tid\nfeed\t2\n'})
+        result = h.assess('events', new, old, NOW)
+        self.assertEqual(result['issues'], {})
+        self.assertEqual(result['observations']['feed_not_in_latest'], 1)
+        m['sources']['activity']['more'] = 1
+        new = snapshot('events', m, {'events.tsv': 'group\tid\nfeed\t2\n'})
+        self.assertEqual(h.assess('events', new, old, NOW)['issues'], {'activity_more': 1})
+
+    def test_attempts_union_and_unresolved(self):
+        m = {'finish': '2026-12-14T06:00:00Z', 'unresolved': 0, 'records': 1}
+        old = snapshot('attempts', m, {'attempts.tsv': 'id\trun_attempt\n1\t1\n'})
+        m['unresolved'] = 2
+        m['errors'] = {'404': 1}
+        new = snapshot('attempts', m, {'attempts.tsv': 'id\trun_attempt\n2\t1\n'})
+        result = h.assess('attempts', new, old, NOW)
+        self.assertEqual(result['issues'], {'attempts_unresolved': 2, 'attempt_error_404': 1,
+                                           'attempts_identity_loss': 1})
+
+    def test_statistics_and_conversation_visibility(self):
+        m = {'finish': '2026-12-14T06:00:00Z', 'benchmark': {'skipped_budget': 0}}
+        old = snapshot('statistics', m, {'reports.tsv': 'blob_sha\na\n',
+                       'timeline.tsv': 'number\tkind\n1\tpr\n', 'daily.tsv': 'date\n2026-12-13\n'})
+        new = snapshot('statistics', m, {'reports.tsv': 'blob_sha\nb\n',
+                       'timeline.tsv': 'number\tkind\n1\tpr\n', 'daily.tsv': 'date\n2026-12-13\n'})
+        self.assertEqual(h.assess('statistics', new, old, NOW)['observations']['reports_not_in_latest'], 1)
+        m = {'finish': '2026-12-14T06:00:00Z', 'observed': dict.fromkeys(
+             ('gaps', 'stopped', 'denied', 'errors', 'unvisited'), 0)}
+        old = snapshot('conversations', m, {'conversations.tsv': 'number\tkind\tid\n1\tpr\t0\n1\tinline\t2\n'})
+        new = snapshot('conversations', m, {'conversations.tsv': 'number\tkind\tid\n1\tpr\t0\n1\tinline\t0\n'})
+        self.assertEqual(h.assess('conversations', new, old, NOW)['observations']['identified_not_in_latest'], 1)
+        m['observed']['gaps'] = 1
+        new = snapshot('conversations', m, {'conversations.tsv': 'number\tkind\tid\n1\tpr\t0\n'})
+        self.assertEqual(h.assess('conversations', new, old, NOW)['issues'], {'discussion_gaps': 1})
+
+    def test_schedule_manual_not_proof_and_failure(self):
+        def run(workflow, event, conclusion, ident):
+            return dict(event=event, head_branch='buuk', path='.github/workflows/' + workflow,
+                        status='completed', conclusion=conclusion, id=ident, created_at='2026-12-14T06:00:00Z')
+        result = h.schedule_status([run('history.yml', 'workflow_dispatch', 'success', 1),
+                                    run('evidence.yml', 'schedule', 'failure', 2)], NOW)
+        self.assertEqual(result['issues'], {'history.yml_no_completed_schedule': True,
+                                           'evidence.yml_schedule_unhealthy': True})
+        self.assertFalse(result['observations']['reconcile.yml']['completed_schedule_seen'])
+        self.assertEqual(h.schedule_status([run('history.yml', 'schedule', 'success', 1),
+                                           run('evidence.yml', 'schedule', 'success', 2)], NOW)['issues'], {})
+
+    def test_git_tree_only_and_manifest(self):
+        with tempfile.TemporaryDirectory() as work:
+            repo = Path(work)
+            h.git(repo, 'init', '--template=')
+            h.git(repo, 'config', 'core.autocrlf', 'false')
+            data = history(['1'])
+            for name, value in data.items():
+                (repo / name).write_bytes(value)
+            h.git(repo, 'add', '--', *data)
+            h.git(repo, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-m', 'synthetic')
+            self.assertEqual(h.load(repo, 'HEAD', 'history'), data)
+            (repo / 'extra').write_bytes(b'')
+            h.git(repo, 'add', '--', 'extra')
+            h.git(repo, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-m', 'extra')
+            with self.assertRaises(ValueError):
+                h.load(repo, 'HEAD', 'history')
+
+
+if __name__ == '__main__':
+    unittest.main()

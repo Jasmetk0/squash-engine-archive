@@ -1,0 +1,228 @@
+"""Read-only health check of the public archive, never of private originals."""
+import csv
+from datetime import datetime, timedelta, timezone
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+import time
+from urllib.request import HTTPRedirectHandler, Request, build_opener
+
+URL = 'https://github.com/Jasmetk0/squash-engine-archive.git'
+FILES = {
+    'history': 'commits.tsv refs.tsv runs.tsv timeline.tsv expiry.tsv census.json index.html',
+    'statistics': 'daily.tsv benchmarks.tsv timeline.tsv reports.tsv',
+    'conversations': 'conversations.tsv', 'events': 'events.tsv', 'attempts': 'attempts.tsv',
+}
+LIMIT = 40 * 1024**2
+SCHEDULE_API = 'https://api.github.com/repos/Jasmetk0/squash-engine-archive/actions/runs?event=schedule&per_page=100'
+PERIODS = {'history.yml': 9, 'evidence.yml': 30, 'reconcile.yml': 192}
+
+
+def require(ok):
+    if not ok:
+        raise ValueError('invalid public snapshot')
+
+
+def names(dataset):
+    return set(FILES[dataset].split()) | {'README.md', 'metrics.json'}
+
+
+def checked(dataset, files):
+    expected = names(dataset)
+    require(set(files) == expected | {'SHA256SUMS'})
+    require(all(len(value) < LIMIT for value in files.values()))
+    manifest = ''.join(hashlib.sha256(files[n]).hexdigest() + '  ' + n + '\n'
+                       for n in sorted(expected)).encode('ascii')
+    require(files['SHA256SUMS'] == manifest)
+    return json.loads(files['metrics.json'])
+
+
+def rows(files, name, skip=0):
+    stream = io.StringIO(files[name].decode('ascii'), newline='')
+    for _ in range(skip):
+        next(stream)
+    return csv.DictReader(stream, delimiter='\t')
+
+
+def identities(dataset, files):
+    def keys(name, *fields, skip=0):
+        return {tuple(row[f] for f in fields) for row in rows(files, name, skip)}
+    if dataset == 'history':
+        return {'runs': keys('runs.tsv', 'id', skip=1),
+                'commits': keys('commits.tsv', 'commit_sha')}
+    if dataset == 'statistics':
+        return {'reports': keys('reports.tsv', 'blob_sha'),
+                'roots': keys('timeline.tsv', 'number', 'kind'), 'days': keys('daily.tsv', 'date')}
+    if dataset == 'conversations':
+        return {'roots': {(r['number'], r['kind']) for r in rows(files, 'conversations.tsv')
+                          if r['kind'] in ('pr', 'issue')},
+                'identified': {(r['number'], r['kind'], r['id']) for r in rows(files, 'conversations.tsv')
+                               if r['kind'] not in ('pr', 'issue') and r['id'] != '0'}}
+    if dataset == 'events':
+        return {g: {(r['id'],) for r in rows(files, 'events.tsv') if r['group'] == g}
+                for g in ('activity', 'issues', 'feed')}
+    return {'attempts': keys('attempts.tsv', 'id', 'run_attempt')}
+
+
+def assess(dataset, files, previous, now):
+    m = checked(dataset, files)
+    current = identities(dataset, files)
+    issues, observations = {}, {}
+    def age(label, stamp, hours):
+        t = datetime.fromisoformat(stamp.replace('Z', '+00:00'))
+        require(t.utcoffset() == timedelta(0))
+        delta = (now - t).total_seconds()
+        observations[label + '_age_s'] = round(delta)
+        if delta < -300 or delta > hours * 3600:
+            issues[label + '_freshness'] = round(delta)
+    def flags(prefix, record, fields):
+        for field in fields:
+            value = record[field]
+            require(type(value) is int and value >= 0)
+            if value:
+                issues[prefix + field] = value
+    if dataset == 'history':
+        age('graph', m['finished_at'], 9)
+        age('runs', m.get('runs_finished_at', m['finished_at']), 9)
+        flags('runs_', m['runs'], ('failures', 'unknown_min'))
+        require(len(current['runs']) == m['runs']['row_count'])
+    else:
+        age(dataset, m['finish'], 30)
+    if dataset == 'events':
+        for group in ('activity', 'issues', 'feed'):
+            flags(group + '_', m['sources'][group], ('gaps', 'more'))
+    elif dataset == 'conversations':
+        flags('discussion_', m['observed'], ('gaps', 'stopped', 'denied', 'errors', 'unvisited'))
+    elif dataset == 'attempts':
+        flags('attempts_', m, ('unresolved',))
+        require(len(current['attempts']) == m['records'])
+        for code, count in m.get('errors', {}).items():
+            require(str(code).isdigit() and type(count) is int and count >= 0)
+            if count:
+                issues['attempt_error_' + str(code)] = count
+    elif dataset == 'statistics':
+        flags('reports_', m['benchmark'], ('skipped_budget',))
+    if previous is not None:
+        checked(dataset, previous)
+        old = identities(dataset, previous)
+        for key in old:
+            missing = len(old[key] - current[key])
+            observations[key + '_not_in_latest'] = missing
+            # Visibility can change. Only union indexes promise immutable identity retention.
+            if missing and (dataset, key) in (('history', 'runs'), ('attempts', 'attempts')):
+                issues[key + '_identity_loss'] = missing
+    return {'issues': issues, 'observations': observations,
+            'identities': {k: len(v) for k, v in current.items()},
+            'checksums': len(files) - 1, 'public_bytes': sum(map(len, files.values()))}
+
+
+def git(repo, *args):
+    return subprocess.check_output(['git', '-C', str(repo), '-c', 'http.followRedirects=false',
+                                    '-c', 'protocol.allow=never', '-c', 'protocol.https.allow=always',
+                                    *args], stderr=subprocess.DEVNULL, timeout=180)
+
+
+def tree(repo, ref):
+    result = {}
+    for line in git(repo, 'ls-tree', '-z', ref).decode('ascii').split('\0'):
+        if line:
+            mode, kind, oid, name = line.replace('\t', ' ', 1).split(' ', 3)
+            require(mode == '100644' and kind == 'blob' and re.fullmatch('[0-9a-f]{40}', oid))
+            result[name] = oid
+    return result
+
+
+def load(repo, ref, dataset):
+    entries = tree(repo, ref)
+    require(set(entries) == names(dataset) | {'SHA256SUMS'})
+    data = {}
+    for name, oid in entries.items():
+        require(int(git(repo, 'cat-file', '-s', oid)) < LIMIT)
+        data[name] = git(repo, 'cat-file', 'blob', oid)
+    return data
+
+
+def schedule_status(runs, now):
+    report, issues = {}, {}
+    for workflow, hours in PERIODS.items():
+        matches = [r for r in runs if r['event'] == 'schedule' and r['head_branch'] == 'buuk'
+                   and r['path'].split('@')[0] == '.github/workflows/' + workflow]
+        completed = sorted((r for r in matches if r['status'] == 'completed'),
+                           key=lambda r: r['created_at'], reverse=True)
+        if not completed:
+            report[workflow] = {'completed_schedule_seen': False}
+            # A weekly workflow may not yet have reached its first scheduled time.
+            if workflow != 'reconcile.yml':
+                issues[workflow + '_no_completed_schedule'] = True
+            continue
+        last = completed[0]
+        t = datetime.fromisoformat(last['created_at'].replace('Z', '+00:00'))
+        require(t.utcoffset() == timedelta(0))
+        seconds = round((now - t).total_seconds())
+        success = last['conclusion'] == 'success'
+        report[workflow] = {'completed_schedule_seen': True, 'latest_run_id': int(last['id']),
+                            'latest_success': success, 'age_s': seconds}
+        if not success or seconds > hours * 3600 or seconds < -300:
+            issues[workflow + '_schedule_unhealthy'] = True
+    return {'issues': issues, 'observations': report}
+
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+def check_schedule(now):
+    headers = {'Accept': 'application/vnd.github+json', 'User-Agent': 'squash-engine-archive-health'}
+    token = os.environ.get('GITHUB_TOKEN')
+    if token:
+        headers['Authorization'] = 'Bearer ' + token
+    with build_opener(NoRedirect()).open(Request(SCHEDULE_API, headers=headers), timeout=30) as response:
+        raw = response.read(8 * 1024**2 + 1)
+    require(len(raw) <= 8 * 1024**2)
+    result = schedule_status(json.loads(raw)['workflow_runs'], now)
+    result.update(api_requests=1, api_response_bytes=len(raw))
+    return result
+
+
+def main():
+    started = time.monotonic()
+    report = {}
+    with tempfile.TemporaryDirectory() as work:
+        repo = Path(work)
+        git(repo, 'init', '--bare', '--template=')
+        now = datetime.now(timezone.utc)
+        for dataset in FILES:
+            try:
+                ref = 'refs/heads/' + dataset
+                git(repo, 'fetch', '--depth=2', '--no-tags', '--no-recurse-submodules', URL, ref + ':' + ref)
+                sha = git(repo, 'rev-parse', ref).decode().strip()
+                commit = git(repo, 'cat-file', '-p', sha).split(b'\n\n', 1)[0]
+                parents = [line[7:].decode('ascii') for line in commit.splitlines() if line.startswith(b'parent ')]
+                require(len(parents) == 1)
+                parent = parents[0]
+                previous = None
+                if dataset == 'attempts' and set(tree(repo, parent)) == names('history') | {'SHA256SUMS'}:
+                    # The first attempts snapshot starts from the history snapshot, not another attempts tree.
+                    checked('history', load(repo, parent, 'history'))
+                else:
+                    previous = load(repo, parent, dataset)
+                result = assess(dataset, load(repo, sha, dataset), previous, now)
+                report[dataset] = dict(result, sha=sha, parent=parent, bootstrap=previous is None)
+            except (ValueError, KeyError, TypeError, UnicodeError, StopIteration, OSError, subprocess.SubprocessError) as exc:
+                report[dataset] = {'issues': {'check_failed': type(exc).__name__}}
+    try:
+        report['scheduler'] = check_schedule(now)
+    except (ValueError, KeyError, TypeError, OSError) as exc:
+        report['scheduler'] = {'issues': {'check_failed': type(exc).__name__}}
+    print(json.dumps({'datasets': report, 'elapsed_s': round(time.monotonic() - started, 3)}, sort_keys=True))
+    return int(any(item['issues'] for item in report.values()))
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())
