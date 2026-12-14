@@ -96,33 +96,9 @@ class GitVaultTests(unittest.TestCase):
         with self.assertRaises(git.VaultError):
             git_trace.trace(self.origin, name, evidence=True)
 
-    def test_standalone_portable_backup_deleted_primary_and_restored(self):
-        import archive
-        import shutil
-        detached = self.commit("historical", self.one)
-        with patch("history_targets.baseline", return_value=[self.one]), \
-             patch("history_targets.OLDER", [detached]), patch("history_targets.LATER", []):
-            result = archive.git_only(self.root)
-            self.assertTrue(result["verified"])
-            self.assertFalse(result["failures"])
-            self.assertEqual(archive.git_only(self.root)["git"]["snapshots"], 1)
-        if os.name=="nt":
-            self.enterContext(patch.object(archive,"secure",side_effect=lambda p:p))
-        disk=self.root.parent/"second"
-        disk.mkdir(mode=0o700)
-        a=archive.duplicate(self.root,disk/"copy")
-        shutil.rmtree(self.root)
-        b=archive.duplicate(disk/"copy",disk/"restored",restore=True)
-        self.assertEqual(a["manifest_sha256"],b["manifest_sha256"])
-        git.restore(disk/"restored",self.destination)
-        self.assertEqual(git._git(self.destination,"cat-file","blob",detached+":file"),b"historical")
-
-    def test_portable_baseline_is_backed_up_and_coverage_rechecked_offline(self):
+    def portable_baseline_fixture(self, detached):
         import archive
         import hashlib
-        import shutil
-        detached = self.commit("historical", self.one)
-        missing = "a" * 40
         raw = ("sha\n" + self.one + "\n").encode("ascii")
         cache = self.root / "baseline-20652.tsv"
         cache.write_bytes(raw)
@@ -135,6 +111,40 @@ class GitVaultTests(unittest.TestCase):
         self.enterContext(patch.object(history_targets, "SHA256", hashlib.sha256(raw).hexdigest()))
         self.enterContext(patch.object(history_targets, "OLDER", [detached]))
         self.enterContext(patch.object(history_targets, "LATER", []))
+        return cache, raw
+
+    def portable_roundtrip(self):
+        import archive
+        import shutil
+        disk = self.root.parent / "second"
+        disk.mkdir(mode=0o700)
+        first = archive.duplicate(self.root, disk / "copy")
+        shutil.rmtree(self.root)
+        restored = disk / "restored"
+        second = archive.duplicate(disk / "copy", restored, restore=True)
+        self.assertEqual(first["manifest_sha256"], second["manifest_sha256"])
+        return disk, restored, second
+
+    def test_standalone_portable_backup_deleted_primary_and_restored(self):
+        import archive
+        detached = self.commit("historical", self.one)
+        with patch("history_targets.baseline", return_value=[self.one]), \
+             patch("history_targets.OLDER", [detached]), patch("history_targets.LATER", []):
+            result = archive.git_only(self.root)
+            self.assertTrue(result["verified"])
+            self.assertFalse(result["failures"])
+            self.assertEqual(archive.git_only(self.root)["git"]["snapshots"], 1)
+        if os.name=="nt":
+            self.enterContext(patch.object(archive,"secure",side_effect=lambda p:p))
+        _, restored, _ = self.portable_roundtrip()
+        git.restore(restored,self.destination)
+        self.assertEqual(git._git(self.destination,"cat-file","blob",detached+":file"),b"historical")
+
+    def test_portable_baseline_is_backed_up_and_coverage_rechecked_offline(self):
+        import archive
+        detached = self.commit("historical", self.one)
+        missing = "a" * 40
+        cache, raw = self.portable_baseline_fixture(detached)
         git.capture(self.root, candidates=[detached, self.one])
         self.origin.rename(self.root.parent / "offline-source")
         full = archive.verify(self.root)
@@ -149,14 +159,8 @@ class GitVaultTests(unittest.TestCase):
             self.assertTrue(partial["verified"])
             self.assertFalse(partial["coverage_complete"])
             self.assertEqual(partial["git"]["missing"], 1)
-            disk = self.root.parent / "second"
-            disk.mkdir(mode=0o700)
-            a = archive.duplicate(self.root, disk / "copy")
+            disk, restored, b = self.portable_roundtrip()
             self.assertIn(cache.name, json.loads((disk / "copy" / "CHECKSUMS.json").read_bytes()))
-            shutil.rmtree(self.root)
-            restored = disk / "restored"
-            b = archive.duplicate(disk / "copy", restored, restore=True)
-            self.assertEqual(a["manifest_sha256"], b["manifest_sha256"])
             self.assertEqual((restored / cache.name).read_bytes(), raw)
             self.assertEqual((b["baseline_ids"], b["git"]["missing"]), (1, 1))
             self.assertFalse(b["coverage_complete"])
@@ -407,24 +411,11 @@ class GitVaultTests(unittest.TestCase):
 
     def test_explicit_full_history_backup_retains_plan_without_original_checkout(self):
         import archive
-        import hashlib
         import history_chain
         import recovery_plan
-        import shutil
         detached = self.commit("legacy historical", self.one)
         extra = self.commit("expanded historical", self.one)
-        raw = ("sha\n"+self.one+"\n").encode("ascii")
-        cache = self.root/"baseline-20652.tsv"
-        cache.write_bytes(raw)
-        if os.name != "nt":
-            cache.chmod(0o600)
-        else:
-            self.enterContext(patch.object(archive, "secure", side_effect=lambda p:p))
-        self.enterContext(patch.object(history_targets,"BASELINE_BYTES",len(raw)))
-        self.enterContext(patch.object(history_targets,"BASELINE_COUNT",1))
-        self.enterContext(patch.object(history_targets,"SHA256",hashlib.sha256(raw).hexdigest()))
-        self.enterContext(patch.object(history_targets,"OLDER",[detached]))
-        self.enterContext(patch.object(history_targets,"LATER",[]))
+        self.portable_baseline_fixture(detached)
         tip = "b"*40
         plan = recovery_plan.from_replay(
             dict(anchored_chain_complete=True, root=history_chain.ROOT, tip=tip,
@@ -441,14 +432,9 @@ class GitVaultTests(unittest.TestCase):
         # No source or public history checkout is needed to verify the sealed set.
         with patch.object(recovery_plan,"make_plan",side_effect=AssertionError("no plan rebuild")):
             self.assertTrue(archive.verify(self.root)["coverage_complete"])
-            disk = self.root.parent/"second"
-            disk.mkdir(mode=0o700)
-            first = archive.duplicate(self.root,disk/"copy")
-            shutil.rmtree(self.root)
-            second = archive.duplicate(disk/"copy",disk/"restored",restore=True)
-            self.assertEqual(first["manifest_sha256"],second["manifest_sha256"])
+            _, copy, second = self.portable_roundtrip()
             self.assertEqual(second["git"]["recovery_plan"],evidence)
-            restored = git.restore(disk/"restored",self.destination)
+            restored = git.restore(copy,self.destination)
             self.assertEqual(restored["recovery_plan"],evidence)
             self.assertEqual(git._git(self.destination,"cat-file","blob",extra+":file"),
                              b"expanded historical")
