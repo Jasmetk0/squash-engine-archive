@@ -1,0 +1,60 @@
+name: Live PR history diagnostic
+on:
+  push:
+    branches: [audit/pr-history-v6]
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.repository == 'Jasmetk0/squash-engine-archive' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Replay public snapshots and verify exact PR evidence
+        shell: bash
+        run: |
+          set -euo pipefail
+          git -c http.followRedirects=false fetch --no-tags --no-recurse-submodules https://github.com/Jasmetk0/squash-engine-archive.git refs/heads/history:refs/remotes/origin/history refs/heads/statistics:refs/remotes/origin/statistics refs/heads/conversations:refs/remotes/origin/conversations refs/heads/events:refs/remotes/origin/events
+          python -B - <<'PY'
+          import json, time
+          from pathlib import Path
+          import pr_history as h
+          import project_memory as m
+          from ledger import require
+          start = time.monotonic()
+          cuts, tips, size = h.load(Path("."), 128, 128*1024**2)
+          by_sha = {c.sha:c for c in cuts}
+          print(json.dumps(dict(snapshots=len(cuts), logical_bytes=size, load_s=round(time.monotonic()-start,3), tips=tips, network_requests=0),sort_keys=True))
+          for number in (1, 2169, 1991):
+              start = time.monotonic()
+              summary, rows = h.assemble(cuts, str(number))
+              require(summary["root_observed"] and summary["revision_identities"] > 0)
+              cache = {}
+              for row in rows:
+                  cut = by_sha[row["snapshot"]]
+                  require(row["branch"] == cut.branch and row["observed_at"] == cut.observed_at)
+                  key = (cut.sha,row["table"])
+                  if key not in cache:
+                      cache[key] = dict(h.rows(cut,row["table"]))
+                  require(cache[key][row["line"]] == row["record"])
+              # Compare observed historical revision roles to latest root-only roles.
+              last = max((c for c in cuts if c.branch=="history"),key=lambda c:c.observed_at)
+              _, _, _ = h.roots([last],str(number))
+              current, _, _ = h.roots([last],str(number))
+              all_revs, _, _ = h.roots(cuts,str(number))
+              prior = set(all_revs)-set(current)
+              sources = dict(tips=tips,snapshot_count=len(cuts),coverage=summary,logical_bytes_read=size,network_requests=0,ordering="snapshot_observation_time")
+              page = m.page("pr_history",sources,[number],lambda offset:iter(rows[offset:]),5,8192)
+              if page["next"]:
+                  second = m.page("pr_history",sources,[number],lambda offset:iter(rows[offset:]),5,8192,page["next"])
+                  require(second["items"] == rows[len(page["items"]):len(page["items"])+len(second["items"])])
+              live = h.query(Path("."),number)
+              require(live == page)
+              print(json.dumps(dict(pr=number, observations=len(rows), verified_rows=len(rows), revision_identities=summary["revision_identities"], earlier_only_revisions=len(prior), role_counts=summary["role_counts"], table_observations=summary["table_observations"], output_bytes=len(m.encode(page)), more=page["next"] is not None, elapsed_s=round(time.monotonic()-start,3)),sort_keys=True))
+          summary, rows = h.assemble(cuts,"9999999999999999999")
+          require(not summary["root_observed"] and not rows)
+          print("Unknown PR retained as unknown.")
+          PY
