@@ -106,6 +106,15 @@ class Health(unittest.TestCase):
         self.assertEqual(h.schedule_status([run('history.yml', 'schedule', 'success', 1),
                                            run('evidence.yml', 'schedule', 'success', 2)], NOW)['issues'], {})
 
+    def test_report_only_does_not_hide_integrity_failure(self):
+        report = {'history': {'issues': {'graph_freshness': 36000}}}
+        self.assertEqual(h.exit_code(report), 1)
+        self.assertEqual(h.exit_code(report, report_only=True), 0)
+        for issue in ('check_failed', 'runs_identity_loss'):
+            report['history']['issues'][issue] = 1
+            self.assertEqual(h.exit_code(report, report_only=True), 1)
+            del report['history']['issues'][issue]
+
     def test_git_tree_only_and_manifest(self):
         with tempfile.TemporaryDirectory() as work:
             repo = Path(work)

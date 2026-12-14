@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 import tempfile
 import time
 from urllib.request import HTTPRedirectHandler, Request, build_opener
@@ -190,7 +191,16 @@ def check_schedule(now):
     return result
 
 
+def exit_code(report, report_only=False):
+    if report_only:
+        return int(any('check_failed' in item['issues'] or
+                       any(key.endswith('_identity_loss') for key in item['issues'])
+                       for item in report.values()))
+    return int(any(item['issues'] for item in report.values()))
+
+
 def main():
+    require(sys.argv[1:] in ([], ['--report-only']))
     started = time.monotonic()
     report = {}
     with tempfile.TemporaryDirectory() as work:
@@ -221,7 +231,7 @@ def main():
     except (ValueError, KeyError, TypeError, OSError) as exc:
         report['scheduler'] = {'issues': {'check_failed': type(exc).__name__}}
     print(json.dumps({'datasets': report, 'elapsed_s': round(time.monotonic() - started, 3)}, sort_keys=True))
-    return int(any(item['issues'] for item in report.values()))
+    return exit_code(report, report_only=sys.argv[1:] == ['--report-only'])
 
 
 if __name__ == '__main__':
