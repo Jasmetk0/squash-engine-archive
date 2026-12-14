@@ -25,3 +25,14 @@ class Audit(TestCase):
         evidence.manifest(root,"events")
         with self.assertRaises(ValueError):
             verify.check(root,"events")
+
+    def test_resealed_untyped_values_are_rejected(self):
+        for label in ("private text", "closed", "PushEvent\textra"):
+            root=Path(self.enterContext(tempfile.TemporaryDirectory()))
+            (root/"README.md").touch()
+            row=f"feed\t7\t2026-03-29T11:41:36Z\t{label}\t0\t-\t-\t-\n"
+            (root/"events.tsv").write_text(evidence.activity.HEADER+row)
+            (root/"metrics.json").write_text(json.dumps({"sources":{"feed":{"rows":1}}}))
+            evidence.manifest(root,"events")
+            with self.assertRaises(ValueError):
+                verify.check(root,"events")

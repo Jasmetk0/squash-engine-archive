@@ -1,0 +1,34 @@
+name: Archive health
+on:
+  schedule:
+    - cron: '41 */6 * * *'
+  workflow_dispatch:
+  pull_request:
+    branches: [buuk]
+    paths: ['archive_health.py', 'tests/test_archive_health.py', '.github/workflows/health.yml']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: archive-health
+  cancel-in-progress: false
+jobs:
+  inspect:
+    if: github.repository == 'Jasmetk0/squash-engine-archive' && github.event.repository.private == false && (github.ref == 'refs/heads/buuk' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == 'Jasmetk0/squash-engine-archive' && github.event.pull_request.head.ref == 'archive/health-v5'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - run: python3 -m unittest discover -s tests -p test_archive_health.py
+      - name: Live read-only diagnostic (expected stale data reported, integrity failures still fail)
+        if: github.event_name == 'pull_request'
+        run: python3 archive_health.py --report-only
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      - name: Enforce operational health
+        if: github.event_name != 'pull_request'
+        run: python3 archive_health.py
+        env:
+          GITHUB_TOKEN: ${{ github.token }}

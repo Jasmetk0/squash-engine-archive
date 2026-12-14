@@ -85,3 +85,54 @@ Write-Output 'PASS Windows offline setup checks (no activation, no archive sync)
 
 $preview = & "$PSScriptRoot\Save-Git.ps1"
 if ($preview -notlike 'Preview only.*') { throw 'Expected a non-activating preview.' }
+
+# Verify actual entry-point branching with synthetic dependencies. No GitHub,
+# storage creation, credentials or encryption changes are needed on the runner.
+$preview = . "$PSScriptRoot\Save-Git.ps1"
+if ($preview -notlike 'Preview only.*') { throw 'Missing default preview.' }
+
+# Exercise the real preflight's sanitized error mapping before mocking it.
+function Confirm-ArchiveHost { throw 'synthetic-sensitive-host-detail' }
+$blockedMessage = ''
+try { $null = Get-PortableGitPlan $sample } catch { $blockedMessage = $_.Exception.Message }
+if ($blockedMessage -cne 'Portable Git preflight blocked: HOST. See windows/PREFLIGHT.md.') {
+    throw 'Host failure was not sanitized.'
+}
+
+$script:portableProbes = 0
+$script:portableCaptures = 0
+$script:portableBlocked = $false
+$script:portableCommit = 'a' * 40
+function Get-PortableGitPlan([string]$Repo) {
+    $script:portableProbes++
+    if ($script:portableBlocked) { throw 'Synthetic host failure.' }
+    return [pscustomobject]@{
+        Repo = $Repo; Target = 'synthetic-private-path'; Python = 'synthetic-python'; Git = 'synthetic-git'
+        Commit = $script:portableCommit; FreeGiB = 17; TargetExists = $false
+    }
+}
+function Invoke-PortableGitCapture($Plan) {
+    $script:portableCaptures++
+    if ($Plan.Commit -ne $script:portableCommit) { throw 'Wrong plan.' }
+    Write-Output 'Synthetic capture only.'
+}
+$null = Invoke-PortableGitCommand -Repo $sample
+if ($script:portableProbes -ne 0 -or $script:portableCaptures -ne 0) { throw 'Preview attempted work.' }
+Assert-Rejected { Invoke-PortableGitCommand -Repo $sample -Save -Check }
+if ($script:portableProbes -ne 0 -or $script:portableCaptures -ne 0) { throw 'Ambiguous mode attempted work.' }
+$receipt = Invoke-PortableGitCommand -Repo $sample -Check
+$readiness = ConvertFrom-Json -InputObject $receipt
+if (!$readiness.ready -or $readiness.capture_attempted -or $readiness.target_exists -or
+    $readiness.checkout_commit -ne $script:portableCommit -or $readiness.free_gib -ne 17 -or
+    $receipt -match 'synthetic-private-path|synthetic-python|synthetic-git' -or
+    $script:portableProbes -ne 1 -or $script:portableCaptures -ne 0) {
+    throw 'Readiness must report only safe fields and never invoke capture.'
+}
+$script:portableBlocked = $true
+Assert-Rejected { Invoke-PortableGitCommand -Repo $sample -Check }
+Assert-Rejected { Invoke-PortableGitCommand -Repo $sample -Save }
+if ($script:portableProbes -ne 3 -or $script:portableCaptures -ne 0) { throw 'Blocked preflight attempted capture.' }
+$script:portableBlocked = $false
+$null = Invoke-PortableGitCommand -Repo $sample -Save
+if ($script:portableProbes -ne 4 -or $script:portableCaptures -ne 1) { throw 'Explicit save did not use the same preflight.' }
+Write-Output 'PASS portable Git readiness and explicit save gates (synthetic only).'

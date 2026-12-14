@@ -467,8 +467,12 @@ BASELINE = "49c0954d7801f53fa2b9f410601c28a0d39c3c23"
 SHA256 = "a49fc827598a5fe4c49c21c2a2a15a0cfd720476d49405ac4e2441e390ba1f4b"
 
 
-def baseline(home):
-    """Use a pinned public graph even if the source loses more branch tips."""
+BASELINE_BYTES = 2010383
+BASELINE_COUNT = 20652
+
+
+def baseline(home, *, offline=False):
+    """Use a pinned public graph; offline verification must never fetch it."""
     import hashlib
     import tempfile
     from pathlib import Path
@@ -477,8 +481,9 @@ def baseline(home):
     path = home / "baseline-20652.tsv"
     git._check(not git._link(path))
     cached = path.exists()
+    git._check(cached or not offline)
     if cached:
-        git._check(path.is_file() and path.stat().st_size == 2010383)
+        git._check(path.is_file() and path.stat().st_size == BASELINE_BYTES)
         data = path.read_bytes()
     else:
         with tempfile.TemporaryDirectory(dir=home, prefix=".pending-") as work:
@@ -490,7 +495,7 @@ def baseline(home):
             data = git._git(repo, "cat-file", "blob", BASELINE + ":commits.tsv")
     git._check(hashlib.sha256(data).hexdigest() == SHA256)
     ids = [row.split("\t")[0] for row in data.decode("ascii").splitlines()[1:]]
-    git._check(len(ids) == len(set(ids)) == 20652)
+    git._check(len(ids) == len(set(ids)) == BASELINE_COUNT)
     if not cached:
         ledger.atomic(path, data)
     return ids

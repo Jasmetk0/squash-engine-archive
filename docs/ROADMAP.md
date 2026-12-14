@@ -28,3 +28,11 @@
 1. Po integraci ověř první skutečné plánované běhy v archivu a návaznost všech čtyř větví. Sleduj neuzavřené mezery a dobu od posledního ověřeného snímku.
 2. Jen po souhlasu vlastníka zapni chráněný [místní sběr](../windows/PHASE3.md). Změř objem po prvním cyklu, ověř druhý fyzický disk a obnovu bez sítě. Převzetí už stažené nouzové sady řeš samostatně podle otisků.
 3. Vyhodnoť skutečnou rychlost vyřizování front, dostupnost logů a mezeru mezi příchodem a zpracováním. Ověř dlouhodobý růst a doplň další veřejně doložené odkazy při změnách historie. Git LFS a externí obsah zůstávají oddělené.
+
+## Po čtvrté etapě
+
+1. Integrovat v pořadí #2, #3, #4. Poté jsou #5 a #6 vzájemně nezávislé. #7 používá #6. Při změně základu vždy ověřit rozdíl, předky a obě platformy. Žádné automatické sloučení.
+2. Uložit první soukromý Git až po rozhodnutí vlastníka. Zkontrolovat baseline_ids, missing, SHA-256, duplikaci do odděleného fyzického cíle a obnovu bez sítě. Ověřit volné místo před připojením dalších kategorií a potvrdit přístup Windows k cílovému disku.
+3. Po #5 prověřit skutečné chování přenosů Range na chráněném zařízení a porovnat ručně zachráněné soubory s údaji dodavatele. První cyklus změřit po kategoriích. Přezkoušet přerušení a následné přihlášení do Windows.
+4. Po aktivaci veřejných plánů sledovat každý první výsledek schedule, návaznost rodičů a stav kurzorů. U attempts ověřit počet párů vůči přesnému snímku history. Neznámé položky znovu dočítat a nahradit pouze odvozené pohledy.
+5. Prozkoumat odmítnuté Python bloby a zbývající formáty reportů. Doložit platformu, konfiguraci a měřenou revizi před prohlášením dvou výsledků za srovnatelné. Sledovat růst času přehrání a doměřit celé úložiště po 30 a 90 dnech.
