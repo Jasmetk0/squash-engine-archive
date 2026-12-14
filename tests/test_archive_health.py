@@ -205,6 +205,84 @@ class Health(unittest.TestCase):
             result = h.check_attempt_link(repo, report)
             self.assertEqual(result['issues'], {'history_link_outside_window': 1})
 
+    def source_fixture(self, live, archived, total=None, bad_identity=False, fail_page=False):
+        cut = '2026-12-14T06:00:00Z'
+        body = '#runs-v1\t0\t' + str(len(archived)) + '\n' + h.runindex.HEADER + '\n'
+        for record in archived:
+            body += '\t'.join(h.runindex._project(record)) + '\n'
+        files = snapshot('history', {'finished_at': cut, 'runs': {'row_count': len(archived)}},
+                         {'runs.tsv': body})
+
+        class Client:
+            requests = response_bytes = 0
+            def get(self, route, **query):
+                self.requests += 1
+                self.response_bytes += 50
+                if route == h.census.BASE:
+                    return dict(id=0 if bad_identity else 1195215286,
+                                full_name=h.census.REPO, private=False, visibility='public'), ''
+                if fail_page:
+                    raise h.census.Gap(503)
+                if route != h.census.BASE + '/actions/runs':
+                    raise AssertionError
+                page = query['page']
+                data = live[(page-1)*100:page*100]
+                return {'total_count': total if total is not None else len(live), 'workflow_runs': data}, ''
+        return files, Client()
+
+    def source_row(self, rid, created='2026-12-14T05:30:00Z', updated=None, **extra):
+        row = dict(id=rid, workflow_id=7, run_attempt=1, created_at=created,
+                   updated_at=updated or created, status='completed', conclusion='success',
+                   head_sha='a'*40)
+        row.update(extra)
+        return row
+
+    def test_source_sample_distinguishes_old_gap_from_new_work(self):
+        old = self.source_row(1)
+        files, client = self.source_fixture(
+            [old, self.source_row(2), self.source_row(3, '2026-12-14T05:58:00Z'),
+             self.source_row(4, '2026-12-14T06:30:00Z')], [old])
+        result = h.recent_source_status(files, client)
+        self.assertEqual(result['issues'], {'source_sample_missing_before_cut': 1})
+        o = result['observations']
+        self.assertEqual((o['sampled_ids'], o['sampled_missing'], o['missing_before_cut'],
+                          o['missing_near_cut'], o['missing_after_cut']), (4,3,1,1,1))
+        self.assertEqual(result['api_requests'], 3)
+        self.assertEqual(result['api_response_bytes'], 150)
+
+    def test_source_sample_checks_versions_and_immutable_metadata(self):
+        originals = [self.source_row(k) for k in range(1,5)]
+        live = [self.source_row(1, updated='2026-12-14T05:40:00Z', run_attempt=2),
+                self.source_row(2, updated='2026-12-14T06:40:00Z'),
+                self.source_row(3, head_sha='b'*40),
+                self.source_row(4, conclusion='failure')]
+        result = h.recent_source_status(*self.source_fixture(live, originals))
+        self.assertEqual(result['issues'], {'source_sample_overdue_versions': 1,
+                                             'source_sample_metadata_identity_loss': 1})
+        self.assertEqual(result['observations']['observed_newer_versions'], 2)
+        self.assertEqual(result['observations']['same_version_changed'], 1)
+
+    def test_source_sample_respects_page_bound_and_reports_overlap(self):
+        archived = [self.source_row(k) for k in range(1,301)]
+        live = archived[:100] + archived[99:199] + archived[199:299]
+        result = h.recent_source_status(*self.source_fixture(live, archived, total=999))
+        self.assertEqual(result['observations']['pages'], 3)
+        self.assertEqual(result['api_requests'], 5)
+        self.assertEqual(result['observations']['page_overlap'], 1)
+        self.assertEqual(result['observations']['pagination_drift'], 1)
+        self.assertEqual(result['observations']['sampled_ids'], 299)
+
+    def test_source_sample_stops_on_wrong_repo_or_failed_read(self):
+        row = self.source_row(1)
+        files, client = self.source_fixture([row], [row], bad_identity=True)
+        with self.assertRaises(h.census.Gap):
+            h.recent_source_status(files, client)
+        self.assertEqual(client.requests, 1)
+        files, client = self.source_fixture([row], [row], fail_page=True)
+        with self.assertRaises(h.census.Gap):
+            h.recent_source_status(files, client)
+        self.assertEqual(client.requests, 2)
+
     def test_git_tree_only_and_manifest(self):
         with tempfile.TemporaryDirectory() as work:
             repo = Path(work)

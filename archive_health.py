@@ -13,6 +13,10 @@ import tempfile
 import time
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
+import census
+import runindex
+import timeline
+
 URL = 'https://github.com/Jasmetk0/squash-engine-archive.git'
 FILES = {
     'history': 'commits.tsv refs.tsv runs.tsv timeline.tsv expiry.tsv census.json index.html',
@@ -235,6 +239,81 @@ def check_attempt_link(repo, report):
     return result
 
 
+def recent_source_status(files, client, pages=3):
+    """Bounded, typed source sample; a count alone cannot identify missing runs."""
+    require(type(pages) is int and 1 <= pages <= 3)
+    meta = checked('history', files)
+    cut = census.timestamp(meta.get('runs_finished_at', meta['finished_at']))
+    # Avoid declaring a race near the observation cut to be a missed historical row.
+    settled = cut - timedelta(minutes=5)
+    prior = {}
+    fields = runindex.HEADER.split('\t')
+    for row in rows(files, 'runs.tsv', 1):
+        require(list(row) == fields)
+        record = runindex._validate(tuple(row[k] for k in fields))
+        require(record[0] not in prior)
+        prior[record[0]] = record
+    require(len(prior) == meta['runs']['row_count'])
+    start, size = client.requests, client.response_bytes
+    timeline.verify_source(client)
+    observed = {}
+    totals = []
+    overlap = 0
+    count_drift = 0
+    for page in range(1, pages + 1):
+        payload, _ = client.get(census.BASE + '/actions/runs', page=page, per_page=100)
+        total = census.number(payload['total_count'])
+        data = payload['workflow_runs']
+        require(isinstance(data, list) and len(data) <= 100)
+        totals.append(total)
+        count_drift |= int(len(data) != min(100, max(0, total - 100*(page-1))))
+        for item in data:
+            row = runindex._project(item)
+            rid = row[0]
+            if rid in observed:
+                overlap += 1
+            if rid not in observed or runindex._version(row) >= runindex._version(observed[rid]):
+                observed[rid] = row
+        if page*100 >= total:
+            break
+    timeline.verify_source(client)
+    missing = observed.keys() - prior.keys()
+    early = {rid for rid in missing if census.timestamp(observed[rid][3]) <= settled}
+    late = {rid for rid in missing if census.timestamp(observed[rid][3]) > cut}
+    near = missing - early - late
+    changed = overdue = stale_source = same_version_changed = mismatch = 0
+    for rid in observed.keys() & prior.keys():
+        live, old = observed[rid], prior[rid]
+        if (live[1], live[3], live[7]) != (old[1], old[3], old[7]):
+            mismatch += 1
+        elif runindex._version(live) > runindex._version(old):
+            changed += 1
+            overdue += int(census.timestamp(live[4]) <= settled)
+        elif runindex._version(live) < runindex._version(old):
+            stale_source += 1
+        elif live != old:
+            same_version_changed += 1
+    issues = {}
+    if early:
+        issues['source_sample_missing_before_cut'] = len(early)
+    if overdue:
+        issues['source_sample_overdue_versions'] = overdue
+    if mismatch:
+        issues['source_sample_metadata_identity_loss'] = mismatch
+    observations = dict(snapshot_cut=census.utc(cut), archived_ids=len(prior),
+        sampled_ids=len(observed), sampled_present=len(observed)-len(missing),
+        sampled_missing=len(missing), missing_before_cut=len(early),
+        missing_near_cut=len(near), missing_after_cut=len(late),
+        observed_newer_versions=changed, overdue_versions=overdue,
+        older_source_versions=stale_source, same_version_changed=same_version_changed,
+        metadata_mismatches=mismatch, observed_total_min=min(totals), observed_total_max=max(totals),
+        count_difference=max(totals)-len(prior), page_overlap=overlap,
+        pagination_drift=int(bool(count_drift or overlap or min(totals)!=max(totals))),
+        pages=len(totals))
+    return dict(issues=issues, observations=observations,
+                api_requests=client.requests-start, api_response_bytes=client.response_bytes-size)
+
+
 def schedule_status(runs, now):
     report, issues = {}, {}
     for workflow, hours in PERIODS.items():
@@ -320,6 +399,14 @@ def main():
             report['attempts_linkage'] = check_attempt_link(repo, report)
         except (ValueError, KeyError, TypeError, UnicodeError, StopIteration, OSError, subprocess.SubprocessError) as exc:
             report['attempts_linkage'] = {'issues': {'check_failed': type(exc).__name__}}
+        try:
+            client = census.Client(os.environ.get('GITHUB_TOKEN'))
+            client.limit = 5
+            client.deadline = time.monotonic() + 60
+            report['source_recent'] = recent_source_status(load(repo, report['history']['sha'], 'history'), client)
+        except (ValueError, KeyError, TypeError, UnicodeError, StopIteration, OSError, subprocess.SubprocessError, census.Gap) as exc:
+            report['source_recent'] = {'issues': {'check_failed': type(exc).__name__},
+                                       'observations': {'api_gap': exc.code if isinstance(exc, census.Gap) else 0}}
     try:
         report['scheduler'] = check_schedule(now)
     except (ValueError, KeyError, TypeError, OSError) as exc:
