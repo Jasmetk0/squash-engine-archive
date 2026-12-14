@@ -2,6 +2,28 @@
 
 Měření z 13. prosince 2026 jsou výchozí kontrolní body. Aktuální hodnoty jsou ve [snímcích](https://github.com/Jasmetk0/squash-engine-archive/tree/history). U konkrétního commitu čti vždy společně metrics.json, census.json a SHA256SUMS. Lokální archiv na počítači vlastníka není aktivován. Ve sloupci originálů je proto nula, i pokud se při testu podařilo obsah obnovit.
 
+## Etapa 4 · časové řezy 13. prosince 2026
+
+**Soukromá část zatím nemá schválený cíl.** U všech kategorií je potvrzeno 0 B trvale uložených originálů a 0 nezávislých fyzických záloh. Nové větve obsahují typované záznamy. Indexy zahrnují jiné okamžiky než vzorky API. Objem je součet logických velikostí souborů jednoho snímku z každé větve, bez starších verzí a fyzické komprese Git.
+
+| Oblast | Nové měření | Omezení |
+| --- | --- | --- |
+| [history](https://github.com/Jasmetk0/squash-engine-archive/tree/9df7b9448f8dbb9d2c419f453b154fb0c266b276) | 36 671 ID oproti 36 481. Pět stránek s překryvem poskytlo 400 různých pozorování, 190 nových ID a 17 změn stavů. Čtyři navazující snímky 4 731 → 9 231 → 36 481 → 36 671. | Přírůstkové čtení. 36 271 starších ID tentokrát nepřečteno. [Přehrání řetězce](https://github.com/Jasmetk0/squash-engine-archive/actions/runs/49173617186) potvrdilo integritu a zachování všech starších ID. |
+| [attempts](https://github.com/Jasmetk0/squash-engine-archive/tree/c93837e663d42583b6ed48844f201ca9d5e8252b) | U 67 opakovaných běhů bylo samostatně přečteno 71/71 dřívějších pokusů. 40 skončilo chybou a 31 zrušením. Dohromady 36 742 dvojic se snímkem history. U 23 běhů po chybě následoval konečný úspěch. | První zachycení ve 22:46:56 UTC. Poslední pokusy jsou ze seznamu běhů, starší ze samostatných detailů. Objem 906 738 B po normalizaci odpovědí. Žádná původní těla nejsou v těchto větvích. |
+| [Sběr kategorií](https://github.com/Jasmetk0/squash-engine-archive/actions/runs/49173617186) | Ve 22:38 UTC hlášeno 36 673 běhů, 323 workflow, 334 položek cache. Ve čtyřech pokusech vzorku 20 jobů a 56 kroků. Na zdrojovém buuk 4 kontroly, 5 sad kontrol, 0 samostatných stavů a 0 hlášených anotací. | Stav buuk není historický součet kontrol. Dostupnost logů a jobů pro každý starší pokus nebyla ověřena. Opakování zdrojových workflow je zakázané. |
+| Artefakty | 9 141 jedinečných z 9 145 hlášených, dohromady 136 802 687 128 B. Do 24 hodin 152 položek s 4 179 730 391 B, do týdne 2 092 s 111 989 003 099 B. Dvě položky nad 1 GiB. | Neúplný pohyblivý výběr. Nelze potvrdit ztrátu čtyř ID. Kód 4 inventury signalizuje změny při stránkování. Zmíněné lhůty se vztahují k 22:38:01 UTC. |
+| PR, Issues a diskuse | Zjištěno 2 158 PR, 210 otevřených, 1 948 uzavřených, 1 804 sloučených podle vyhledávání. Issues podle vyhledávání 23. REST vrátil počty 258 běžných, 763 inline a 0 commitových komentářů. 5 605 událostí Issues, 11 štítků. | Kombinovaný počet Issues a PR nebyl průkazný. Starší uložené conversations evidují 2 153 PR a 784 inline komentářů. Změny mezi zdroji nejsou důkazem smazání. U pěti nedávných PR GraphQL uvedlo 8 reviews, 6 položek editací, žádnou reakci ani vlákno. |
+| Repozitář | 0 dostupných releases, milníků, forků a nasazení, 1 prostředí a 1 ruleset. GraphQL vrátil 0 přístupných Projects V2 a Discussions. Wiki je povolená, anonymní čtení jejích Git referencí selhalo. | Z obsahu wiki ani nepřístupných projektů nelze odvodit neexistenci. Nebyla rozšiřována oprávnění. Přístupný seznam událostí má 300 položek, je časově omezený. |
+| [Git a kód](https://github.com/Jasmetk0/squash-engine-archive/actions/runs/49173758921) | 4 729 referencí, 2 368 PR referencí, 0 tagů. Ze známých 21 084 SHA získáno všech 21 084, 397 dodatečně. Zpracováno 21 131 commitů a 128 985 změn souborů. 11 358 verzí Python souborů, 22 nezpracovaných, 318 028 záznamů definic. | Dočasný pracovní Git 65 488 311 B. Index 183 173 120 B, první výpočet 161,373 s, opakování bez nových commitů 0,526 s. Definice počítají verze. Nešlo o trvalou zálohu. |
+| Vedlejší objekty | Nenalezen gitlink, změna .gitmodules ani standardní ukazatel LFS v 5 828 blobech do 1 024 B. 323 cest workflow s 1 285 změnami, 3 rozpoznané cesty závislostí s 33 změnami. | Příznaky jsou omezené dostupným grafem a vzory. Bez externího přenosu dat LFS a submodulů. |
+| [Dokumentace a měření](https://github.com/Jasmetk0/squash-engine-archive/actions/runs/49174421221) | Pozdější průchod zahrnul 21 132 commitů, 8 743 verzí dokumentů, 647 kandidátních reportů a 8 318 měření ze 223 reportů. | Rozšířený výpočet je dočasný. Ve statistics zůstává dříve publikovaných 4 396 měření. [Metoda](EXPERIMENTS4.md) rozlišuje zmínku od rozhodnutí a srovnatelného experimentu. |
+
+### Objemy a automatizace
+
+Pět snímků má 7 817 426 B history, 11 185 B attempts, 1 016 173 B statistics, 402 235 B conversations a 4 799 777 B events. Celkem **14 046 796 B**. U páté větve se dřívější pokusy doplňují denním plánem evidence teprve po integraci. Čtení historie a inventura nevyžadují model. Prokázaný ruční běh kontrol ani časovač v souboru nejsou důkazem pravidelného publikování.
+
+[Soukromá Git kopie](../windows/GIT_ONLY.md) · [Přenosy a ruční záchrana v #5](https://github.com/Jasmetk0/squash-engine-archive/pull/5) · [Project Memory](MEMORY_API.md)
+
 ## Etapa 3 · obnova 13. prosince 2026
 
 | Oblast | Důkaz o dočasném získání | Trvale uložené originály a nezávislé zálohy |
