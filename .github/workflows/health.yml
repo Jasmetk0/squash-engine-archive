@@ -14,7 +14,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   inspect:
-    if: github.repository == 'Jasmetk0/squash-engine-archive' && github.event.repository.private == false && (github.ref == 'refs/heads/buuk' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == 'Jasmetk0/squash-engine-archive' && github.event.pull_request.head.ref == 'archive/health-v5'))
+    if: github.repository == 'Jasmetk0/squash-engine-archive' && github.event.repository.private == false && (github.ref == 'refs/heads/buuk' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == 'Jasmetk0/squash-engine-archive' && (github.event.pull_request.head.ref == 'archive/health-v5' || github.event.pull_request.head.ref == 'archive/schedule-proof-v6')))
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
