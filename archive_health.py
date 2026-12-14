@@ -26,6 +26,10 @@ FILES = {
 LIMIT = 40 * 1024**2
 SCHEDULE_API = 'https://api.github.com/repos/Jasmetk0/squash-engine-archive/actions/runs?event=schedule&per_page=100'
 PERIODS = {'history.yml': 9, 'evidence.yml': 30, 'reconcile.yml': 192}
+PUBLISHERS = {'history.yml': ('history',), 'reconcile.yml': ('history',),
+              'evidence.yml': ('statistics', 'conversations', 'events', 'attempts')}
+PUBLICATION_DEPTH = dict(history=40, statistics=16, conversations=16, events=16, attempts=16)
+ATTEMPTS_GENESIS = 'c93837e663d42583b6ed48844f201ca9d5e8252b'
 
 
 def require(ok):
@@ -333,7 +337,8 @@ def schedule_status(runs, now):
         seconds = round((now - t).total_seconds())
         success = last['conclusion'] == 'success'
         report[workflow] = {'completed_schedule_seen': True, 'latest_run_id': int(last['id']),
-                            'latest_success': success, 'age_s': seconds}
+                            'latest_success': success, 'age_s': seconds,
+                            'created_at': census.utc(t)}
         if not success or seconds > hours * 3600 or seconds < -300:
             issues[workflow + '_schedule_unhealthy'] = True
     return {'issues': issues, 'observations': report}
@@ -352,9 +357,84 @@ def check_schedule(now):
     with build_opener(NoRedirect()).open(Request(SCHEDULE_API, headers=headers), timeout=30) as response:
         raw = response.read(8 * 1024**2 + 1)
     require(len(raw) <= 8 * 1024**2)
-    result = schedule_status(json.loads(raw)['workflow_runs'], now)
-    result.update(api_requests=1, api_response_bytes=len(raw))
+    payload = json.loads(raw)
+    runs = payload['workflow_runs']
+    require(isinstance(runs, list) and len(runs) <= 100)
+    total = payload.get('total_count', len(runs))
+    require(type(total) is int and total >= 0)
+    result = schedule_status(runs, now)
+    result.update(api_requests=1, api_response_bytes=len(raw), window_count=len(runs),
+                  window_reported_total=total, window_truncated=total > len(runs))
     return result
+
+
+def publication_receipt(repo, dataset, tip, workflow, scheduled):
+    """Corroborate one successful scheduled run with a checked data-branch receipt."""
+    require(workflow in PUBLISHERS and dataset in PUBLISHERS[workflow])
+    require(isinstance(tip, str) and re.fullmatch(r'[0-9a-f]{40}', tip))
+    run_id = scheduled['latest_run_id']
+    require(type(run_id) is int and run_id > 0 and scheduled['latest_success'] is True)
+    created = census.timestamp(scheduled['created_at'])
+    depth = PUBLICATION_DEPTH[dataset]
+    subject = ('Observe public history for archive run ' if dataset == 'history'
+               else 'Observe ' + dataset + ' for archive run ') + str(run_id)
+    raw = git(repo, 'log', '--first-parent', '--no-show-signature', '--no-decorate',
+              '--max-count=' + str(depth), '--format=%H%x09%s', tip, '--')
+    scanned = 0
+    for line in raw.decode('utf-8', 'replace').splitlines():
+        cut, sep, title = line.partition('\t')
+        require(bool(sep) and re.fullmatch(r'[0-9a-f]{40}', cut))
+        if not scanned:
+            require(cut == tip)
+        scanned += 1
+        if title == subject:
+            files = load(repo, cut, dataset)
+            meta = checked(dataset, files)
+            if workflow == 'reconcile.yml':
+                stamp = meta.get('runs_finished_at', meta['finished_at'])
+            else:
+                stamp = meta['finished_at' if dataset == 'history' else 'finish']
+            observed = census.timestamp(stamp)
+            # A matching subject alone is not enough; the actual observation
+            # must not predate the workflow that is said to have published it.
+            consistent = observed >= created - timedelta(minutes=5)
+            return dict(state='verified' if consistent else 'timestamp_inconsistent',
+                        snapshot=cut, history_snapshots_behind=scanned-1,
+                        checked_snapshots=scanned, observed_at=census.utc(observed),
+                        verified_checksums=len(files)-1)
+        if dataset == 'attempts' and cut == ATTEMPTS_GENESIS:
+            break
+    require(scanned > 0)
+    return dict(state='not_in_window', checked_snapshots=scanned)
+
+
+def check_publications(repo, report, scheduler):
+    """No new API requests: use the already observed successful schedule IDs."""
+    observations, issues = {}, {}
+    verified = expected = 0
+    for workflow, datasets in PUBLISHERS.items():
+        scheduled = scheduler['observations'][workflow]
+        entry = dict(expected_branches=list(datasets), complete_publication=False, receipts={})
+        if not scheduled['completed_schedule_seen']:
+            entry['state'] = 'no_completed_schedule_observed'
+        elif not scheduled['latest_success']:
+            entry['state'] = 'latest_completed_schedule_failed'
+        else:
+            entry['run_id'] = scheduled['latest_run_id']
+            expected += len(datasets)
+            for dataset in datasets:
+                evidence = publication_receipt(repo, dataset, report[dataset]['sha'], workflow, scheduled)
+                entry['receipts'][dataset] = evidence
+                if evidence['state'] == 'verified':
+                    verified += 1
+                else:
+                    issues[workflow + '_' + dataset + '_publication_not_proven'] = True
+            entry['complete_publication'] = all(r['state'] == 'verified'
+                                                for r in entry['receipts'].values())
+            entry['state'] = 'verified' if entry['complete_publication'] else 'unproven'
+        observations[workflow] = entry
+    return dict(issues=issues, observations=observations, expected_receipts=expected,
+                verified_receipts=verified, api_requests=0)
 
 
 def exit_code(report, report_only=False):
@@ -378,7 +458,7 @@ def main():
         for dataset in (*[k for k in FILES if k != 'history'], 'history'):
             try:
                 ref = 'refs/heads/' + dataset
-                depth = HISTORY_DEPTH if dataset == 'history' else 2
+                depth = PUBLICATION_DEPTH[dataset]
                 git(repo, 'fetch', f'--depth={depth}', '--no-tags', '--no-recurse-submodules', URL, ref + ':' + ref)
                 sha = git(repo, 'rev-parse', ref).decode().strip()
                 commit = git(repo, 'cat-file', '-p', sha).split(b'\n\n', 1)[0]
@@ -407,10 +487,14 @@ def main():
         except (ValueError, KeyError, TypeError, UnicodeError, StopIteration, OSError, subprocess.SubprocessError, census.Gap) as exc:
             report['source_recent'] = {'issues': {'check_failed': type(exc).__name__},
                                        'observations': {'api_gap': exc.code if isinstance(exc, census.Gap) else 0}}
-    try:
-        report['scheduler'] = check_schedule(now)
-    except (ValueError, KeyError, TypeError, OSError) as exc:
-        report['scheduler'] = {'issues': {'check_failed': type(exc).__name__}}
+        try:
+            report['scheduler'] = check_schedule(now)
+            report['scheduled_publications'] = check_publications(repo, report, report['scheduler'])
+        except (ValueError, KeyError, TypeError, UnicodeError, StopIteration, OSError, subprocess.SubprocessError) as exc:
+            if 'scheduler' not in report:
+                report['scheduler'] = {'issues': {'check_failed': type(exc).__name__}}
+            else:
+                report['scheduled_publications'] = {'issues': {'check_failed': type(exc).__name__}}
     print(json.dumps({'datasets': report, 'elapsed_s': round(time.monotonic() - started, 3)}, sort_keys=True))
     return exit_code(report, report_only=sys.argv[1:] == ['--report-only'])
 

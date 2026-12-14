@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import archive_health as h
 
@@ -299,6 +300,87 @@ class Health(unittest.TestCase):
             h.git(repo, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-m', 'extra')
             with self.assertRaises(ValueError):
                 h.load(repo, 'HEAD', 'history')
+
+
+    def publication_fixture(self, observations):
+        repo = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        h.git(repo, 'init', '--template=')
+        h.git(repo, 'config', 'core.autocrlf', 'false')
+        cuts = []
+        for run_id, finish, subject, corrupt in observations:
+            files = history(['1'], finish)
+            if corrupt:
+                files['runs.tsv'] += b'broken'
+            for name, value in files.items():
+                (repo/name).write_bytes(value)
+            h.git(repo, 'add', '--', *files)
+            h.git(repo, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid',
+                  'commit', '-m', subject or 'Observe public history for archive run '+str(run_id))
+            cuts.append(h.git(repo, 'rev-parse', 'HEAD').decode().strip())
+        return repo, cuts
+
+    def schedule_record(self, run_id=7):
+        return dict(completed_schedule_seen=True, latest_success=True, latest_run_id=run_id,
+                    created_at='2026-12-14T05:30:00Z')
+
+    def test_publication_matches_exact_older_run_and_checks_manifest(self):
+        repo, cuts = self.publication_fixture([
+            (7, '2026-12-14T06:00:00Z', None, False),
+            (70, '2026-12-14T07:00:00Z', None, False)])
+        proof = h.publication_receipt(repo, 'history', cuts[-1], 'history.yml', self.schedule_record())
+        self.assertEqual(proof['state'], 'verified')
+        self.assertEqual(proof['snapshot'], cuts[0])
+        self.assertEqual(proof['history_snapshots_behind'], 1)
+        self.assertEqual(proof['verified_checksums'], 9)
+
+    def test_publication_rejects_wrong_subject_and_distinguishes_unseen(self):
+        repo, cuts = self.publication_fixture([
+            (7, '2026-12-14T06:00:00Z', 'Observe events for archive run 7', False),
+            (70, '2026-12-14T07:00:00Z', None, False)])
+        proof = h.publication_receipt(repo, 'history', cuts[-1], 'history.yml', self.schedule_record())
+        self.assertEqual(proof, dict(state='not_in_window', checked_snapshots=2))
+
+    def test_publication_refuses_matching_but_corrupt_snapshot(self):
+        repo, cuts = self.publication_fixture([(7, '2026-12-14T06:00:00Z', None, True)])
+        with self.assertRaises(ValueError):
+            h.publication_receipt(repo, 'history', cuts[-1], 'history.yml', self.schedule_record())
+
+    def test_publication_does_not_count_snapshot_predating_run(self):
+        repo, cuts = self.publication_fixture([(7, '2026-12-14T05:00:00Z', None, False)])
+        proof = h.publication_receipt(repo, 'history', cuts[-1], 'history.yml', self.schedule_record())
+        self.assertEqual(proof['state'], 'timestamp_inconsistent')
+
+    def test_publication_depth_bound_does_not_claim_deletion(self):
+        repo, cuts = self.publication_fixture([
+            (7, '2026-12-14T06:00:00Z', None, False),
+            (8, '2026-12-14T07:00:00Z', None, False)])
+        with patch.dict(h.PUBLICATION_DEPTH, history=1):
+            proof = h.publication_receipt(repo, 'history', cuts[-1], 'history.yml', self.schedule_record())
+        self.assertEqual(proof, dict(state='not_in_window', checked_snapshots=1))
+
+    def test_scheduled_evidence_requires_all_four_branch_receipts(self):
+        report = {name: dict(sha='a'*40) for name in h.FILES}
+        scheduler = dict(observations={
+            'history.yml': dict(completed_schedule_seen=False),
+            'reconcile.yml': dict(completed_schedule_seen=True, latest_success=False),
+            'evidence.yml': self.schedule_record()})
+        def receipt(repo, dataset, tip, workflow, scheduled):
+            return dict(state='not_in_window' if dataset == 'events' else 'verified')
+        with patch.object(h, 'publication_receipt', side_effect=receipt) as read:
+            result = h.check_publications(Path('.'), report, scheduler)
+        self.assertEqual(read.call_count, 4)
+        self.assertEqual((result['expected_receipts'], result['verified_receipts']), (4,3))
+        self.assertEqual(result['issues'], {'evidence.yml_events_publication_not_proven': True})
+        self.assertFalse(result['observations']['evidence.yml']['complete_publication'])
+        self.assertEqual(result['observations']['history.yml']['state'], 'no_completed_schedule_observed')
+        self.assertEqual(result['observations']['reconcile.yml']['state'], 'latest_completed_schedule_failed')
+        self.assertEqual(result['api_requests'], 0)
+        self.assertEqual(h.exit_code({'scheduled_publications': result}),1)
+        self.assertEqual(h.exit_code({'scheduled_publications': result},report_only=True),0)
+        with patch.object(h, 'publication_receipt', return_value=dict(state='verified')):
+            full = h.check_publications(Path('.'), report, scheduler)
+        self.assertTrue(full['observations']['evidence.yml']['complete_publication'])
+        self.assertEqual(full['issues'], {})
 
 
 if __name__ == '__main__':
