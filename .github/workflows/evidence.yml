@@ -1,0 +1,67 @@
+name: Historical evidence
+on:
+  schedule:
+    - cron: '49 3 * * *'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  project:
+    if: github.repository == 'Jasmetk0/squash-engine-archive' && github.ref == 'refs/heads/buuk' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        dataset: [statistics, conversations, events]
+    concurrency:
+      group: evidence-${{ matrix.dataset }}
+      cancel-in-progress: false
+    env:
+      DATASET: ${{ matrix.dataset }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - run: python3 -m unittest discover -s tests
+      - name: Collect only typed public records
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          cd "$RUNNER_TEMP"
+          python3 -E -s "$GITHUB_WORKSPACE/evidence.py" "$DATASET" projection
+          python3 -E -s "$GITHUB_WORKSPACE/verify_evidence.py" projection "$DATASET"
+      - name: Preserve the prior observation as the only parent
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/projection"
+          sha256sum --strict -c SHA256SUMS
+          git init -q -b "$DATASET" --template=
+          case "$DATASET" in
+            events) git add -- events.tsv ;;
+            statistics) git add -- daily.tsv benchmarks.tsv timeline.tsv reports.tsv ;;
+            conversations) git add -- conversations.tsv ;;
+            *) exit 1 ;;
+          esac
+          git add -- README.md SHA256SUMS metrics.json
+          tree=$(git write-tree)
+          url=https://github.com/Jasmetk0/squash-engine-archive.git
+          auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
+          unset GH_TOKEN
+          echo "::add-mask::$auth"
+          export GIT_CONFIG_COUNT=2
+          export GIT_CONFIG_KEY_0="http.$url.extraheader" GIT_CONFIG_VALUE_0="Authorization: Basic $auth"
+          export GIT_CONFIG_KEY_1=http.followRedirects GIT_CONFIG_VALUE_1=false
+          parent=()
+          remote=$(git ls-remote --heads "$url" "refs/heads/$DATASET")
+          if [[ -n "$remote" ]]; then
+            git fetch --no-tags --depth=1 "$url" "refs/heads/$DATASET"
+            git cat-file -e FETCH_HEAD:SHA256SUMS
+            parent=(-p FETCH_HEAD)
+          fi
+          next=$(git -c user.name=github-actions[bot] -c user.email=41898282+github-actions[bot]@users.noreply.github.com commit-tree "$tree" "${parent[@]}" -m "Observe $DATASET for archive run $GITHUB_RUN_ID")
+          git push "$url" "$next:refs/heads/$DATASET"

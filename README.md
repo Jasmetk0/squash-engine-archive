@@ -4,6 +4,21 @@ Historie vývoje [Squash Enginu](https://github.com/Jasmetk0/squash-tour-beta) s
 
 [Veřejné snímky](https://github.com/Jasmetk0/squash-engine-archive/tree/history) · [Stáhnout dashboard](https://github.com/Jasmetk0/squash-engine-archive/raw/refs/heads/history/index.html) · [Expirace v UTC](https://github.com/Jasmetk0/squash-engine-archive/blob/history/expiry.tsv) · [Běhy archivace](https://github.com/Jasmetk0/squash-engine-archive/actions/workflows/history.yml)
 
+
+## Druhá etapa
+
+[Urgentní stažení ve Windows](windows/URGENT.md) · [Prioritní běhy](windows/PRIORITY.md) · [Metodika a dotazy](docs/ARCHIVE_PHASE_2.md)
+
+| Hledám | Otevřít |
+| --- | --- |
+| Počty po dnech, soubory a změny řádků | [Denní historie od 29. března 2026](https://github.com/Jasmetk0/squash-engine-archive/blob/statistics/daily.tsv) |
+| Dostupné běhy Actions | [Index běhů](https://github.com/Jasmetk0/squash-engine-archive/blob/history/runs.tsv) |
+| PR, recenze, komentáře a úpravy | [Přehled diskusí](https://github.com/Jasmetk0/squash-engine-archive/tree/conversations) |
+| Naměřené hodnoty a doklady | [Měření](https://github.com/Jasmetk0/squash-engine-archive/blob/statistics/benchmarks.tsv) a [katalog reportů](https://github.com/Jasmetk0/squash-engine-archive/blob/statistics/reports.tsv) |
+| Pohyby větví a historie událostí | [Události a mezery](https://github.com/Jasmetk0/squash-engine-archive/tree/events) |
+
+Každá větev je samostatný časový řez. Počet indexovaných identit a počet zálohovaných originálů jsou odlišné ukazatele. Místní úložiště zůstává bez aktivace vypnuté.
+
 ## Jak číst historii
 
 - **Co přibylo v projektu** ukazují měsíční grafy a časová osa. Dashboard stáhni jako HTML a otevři v prohlížeči. Funguje offline.

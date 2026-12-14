@@ -16,3 +16,9 @@
 3. Prověřit wiki, Projects V2, Discussions, LFS, submoduly, data release assets, oprávnění k dalšímu čtení i další číselníky. Nepoužívat placený přenos ani zvyšovat oprávnění bez rozhodnutí vlastníka.
 4. Definovat typované metriky výkonu s jednotkou, počtem hráčů, týdnem, verzí enginu, charakteristikou hostitele, velikostí vzorku a odkazem na původní důkaz. Nesrovnávat neslučitelné scénáře. Bezpečné zveřejnění každého nového sloupce prověřit samostatně.
 5. Změřit cenu v čase a na disku. Při růstu počtu snímků doplnit kontrolované základní balíky a dílčí přehrání deníků. Před jakoukoli změnou formátu udělat obnovu do prázdného adresáře a porovnat všechny identity.
+
+## Po druhé etapě
+
+- Úplný průchod dostupných Actions, denní řada a veřejná rekonstrukce diskusí proběhly. Dál sleduj chybějící či pozdě zveřejněné položky podle samostatných snímků.
+- Rozšiřuj čtečky dalších ověřených reportů podle katalogu. Nepřeváděj neurčené jednotky a nedopočítávej měření z procent bez původního základu.
+- Po schválené aktivaci odděleně ověř první stažení, součet originálů, obnovu obsahu ze zahashované kopie, historii jednotlivých pokusů a reálnou velikost záloh. Wiki a obsah projektů zůstávají otevřené.
