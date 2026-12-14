@@ -42,6 +42,23 @@ FIELDS = {
     "sqlite_bytes": ("sqlite", "bytes"), "native_context_seconds": ("context", "s"),
     "total_seconds_including_fixture": ("total_with_fixture", "s"),
     "execution_seconds_after_review": ("after_review", "s"),
+    "inclusive_s": ("inclusive", "s"), "own_s": ("own", "s"),
+    "first_quarter_mean_s": ("first_quarter_mean", "s"),
+    "last_quarter_mean_s": ("last_quarter_mean", "s"),
+    "season_s": ("season", "s"), "end_to_end_s": ("end_to_end", "s"),
+    "reopen_s": ("reopen", "s"), "replay_seconds": ("replay", "s"),
+    "restore_s": ("restore", "s"),
+    "wall_ns": ("wall", "ns"), "cpu_ns": ("cpu", "ns"),
+    "rss_mb": ("rss", "MB"), "peak_rss_mb": ("peak_rss", "MB"),
+    "max_rss_mb": ("max_rss", "MB"), "final_rss_mb": ("final_rss", "MB"),
+    "bytes_read": ("read", "bytes"), "bytes_written": ("written", "bytes"),
+    "bytes_hashed": ("hashed", "bytes"), "db_bytes": ("db", "bytes"),
+    "peak_db_wal_bytes": ("peak_db_wal", "bytes"),
+    "input_bytes": ("input", "bytes"), "output_bytes": ("output", "bytes"),
+    "store_bytes": ("store", "bytes"), "result_bytes": ("result", "bytes"),
+    "ranking_bytes": ("ranking", "bytes"), "transient_bytes": ("transient", "bytes"),
+    "transfer_bytes": ("transfer", "bytes"), "input_transfer_bytes": ("input_transfer", "bytes"),
+    "generator_retained_bytes": ("generator_retained", "bytes"),
 }
 TABLE = {
     "wall (s)": "wall_seconds", "wall s": "wall_seconds", "wall seconds": "wall_seconds",
@@ -55,6 +72,10 @@ OPS = frozenset(("whole", "review", "save", "execute", "inspect", "preview", "tr
                  "slot-1-save", "slot-2", "slot-2-save", "slot-2-inspect", "slot-3",
                  "slot-3-save", "slot-3-inspect", "confirm-1", "confirm-1-save",
                  "confirm-1-inspect", "confirm-2", "confirm-2-save", "confirm-2-inspect"))
+HARNESS_OPS = OPS
+OPS |= frozenset(("entry", "confirm-result", "create-edition", "next-slot", "start",
+                  "open", "warmup", "next-match", "import", "migrate", "bootstrap",
+                  "adopt", "draw", "prepare", "audit", "play", "publish", "recover"))
 
 
 def require(ok):
@@ -105,7 +126,7 @@ def categories(path):
         yield "benchmark"
 
 
-def history(repo, stats):
+def history(repo, stats, locate=None):
     raw = git(repo, "log", "--all", "--root", "--diff-merges=first-parent", "--no-renames",
               "--no-textconv", "--no-ext-diff", "--no-abbrev", "--raw", "-z",
               "--format=%x00C%H:%ct")
@@ -126,8 +147,11 @@ def history(repo, stats):
         require(commit is not None)
         match = re.fullmatch(rb":[0-7]{6} ([0-7]{6}) " + OID + rb" (" + OID + rb") [ADMT]", field)
         require(match)
-        path = next(fields, b"").lower()
+        original = next(fields, b"")
+        path = original.lower()
         require(path)
+        if locate is not None and match[1] in (b"100644", b"100755"):
+            locate(match[2], int(stamp), commit, original)
         for group in categories(path):
             stats[group + "_changes"] += 1
             if group not in seen:
@@ -141,7 +165,7 @@ def history(repo, stats):
     return candidates
 
 
-def batches(repo, candidates, stats):
+def batches(repo, candidates, stats, *, documents=False):
     ids = sorted(candidates)
     if not ids:
         return
@@ -153,9 +177,9 @@ def batches(repo, candidates, stats):
         key, kind, amount = line.split()
         require(key == oid and kind == b"blob" and amount.isdigit())
         size = int(amount)
-        if size > LIMIT:
+        if size > (32 * 1024**2 if documents else LIMIT):
             stats["skipped_oversize"] += 1
-        elif size > remaining:
+        elif not documents and size > remaining:
             stats["skipped_budget"] += 1
         else:
             remaining -= size
@@ -168,10 +192,10 @@ def batches(repo, candidates, stats):
         yield batch
 
 
-def blobs(repo, candidates, stats):
-    for batch in batches(repo, candidates, stats):
+def blobs(repo, candidates, stats, *, documents=False):
+    for batch in batches(repo, candidates, stats, documents=documents):
         data = b"".join(oid + b"\n" for oid, size in batch)
-        raw = git(repo, "cat-file", "--batch", data=data, cap=9 * 1024**2)
+        raw = git(repo, "cat-file", "--batch", data=data, cap=(40 if documents else 9) * 1024**2)
         pos = 0
         for oid, size in batch:
             header = oid + b" blob " + str(size).encode() + b"\n"
@@ -206,13 +230,13 @@ def scenario(value, limit):
 def record(obj, known=False):
     if not isinstance(obj, dict):
         return
-    label = obj.get("operation", obj.get("label"))
+    label = obj.get("operation", obj.get("label", obj.get("op", obj.get("action"))))
     op = label.lower() if isinstance(label, str) and label.lower() in OPS else "unspecified"
     players = scenario(obj.get("players", obj.get("player_count")), 1000000)
     week = scenario(obj.get("week"), 10000)
     fields = FIELDS
     # The two documented full-pass harnesses define bare wall and cpu as seconds.
-    if known and op != "unspecified" and {"wall", "cpu", "rss_kib"} <= obj.keys():
+    if known and op in HARNESS_OPS and {"wall", "cpu", "rss_kib"} <= obj.keys():
         fields = dict(FIELDS, wall=("wall", "s"), cpu=("cpu", "s"))
     for key, (metric, unit) in fields.items():
         value = numeric(obj.get(key))
@@ -226,32 +250,35 @@ def unique(pairs):
     return obj
 
 
-def nested(obj, known, reads):
+def nested(obj, known, reads, details=False):
     # Visit a numeric field once. Only use the context of its own record.
     if isinstance(obj, list):
         for entry in obj:
-            yield from nested(entry, known, reads)
+            yield from nested(entry, known, reads, details)
     elif isinstance(obj, dict):
-        yield from record(obj, known)
+        for metric in record(obj, known):
+            yield (metric, obj) if details else metric
         if reads and {"phase","read","status","bytes","seconds"} <= obj.keys():
             for key,metric,unit in (("seconds","request","s"),("bytes","response","bytes")):
                 n=numeric(obj[key])
                 if n is not None:
-                    yield "read",metric,n,unit,0,0
+                    measurement = ("read", metric, n, unit, 0, 0)
+                    yield (measurement, obj) if details else measurement
         for key,value in obj.items():
             if key=="last5_save_wall_s" and isinstance(value,list) and len(value)<=5:
                 for sample in value:
                     n=numeric(sample)
                     if n is not None:
-                        yield "save","last5_wall",n,"s",0,0
+                        measurement = ("save", "last5_wall", n, "s", 0, 0)
+                        yield (measurement, obj) if details else measurement
             elif isinstance(value,(list,dict)):
-                yield from nested(value,known,reads)
+                yield from nested(value,known,reads,details)
 
 
-def json_metrics(line, known, reads=False):
+def json_metrics(line, known, reads=False, details=False):
     obj = json.loads(line, parse_float=Decimal, object_pairs_hook=unique,
                      parse_constant=lambda _: require(False))
-    yield from nested(obj,known,reads)
+    yield from nested(obj,known,reads,details)
 
 
 # Explicit source conventions only. No ranges, estimates, unlabeled values or speedup claims.
@@ -263,34 +290,64 @@ UNITS={"s":"s","ms":"ms","kib":"KiB","mib":"MiB","gib":"GiB","bytes":"bytes"}
 NUM=r"[0-9]{1,14}(?:\.[0-9]{1,16})?"
 
 
+# Compound headers found in the repository. Never infer units from column position.
+EXTRA_TABLE = {
+    "inclusive cpu ms": ("inclusive_cpu", "ms"), "repeat cpu ms": ("repeat_cpu", "ms"),
+    "ranking wall ms": ("ranking_wall", "ms"), "output hash ms": ("output_hash", "ms"),
+    "total wall ms": ("total_wall", "ms"), "total cpu ms": ("total_cpu", "ms"),
+    "work wall median ms": ("work_wall_median", "ms"),
+    "work cpu median ms": ("work_cpu_median", "ms"),
+    "total wall median ms": ("total_wall_median", "ms"),
+    "peak rss kib": ("peak_rss", "KiB"),
+}
+for _arm in ("a", "b"):
+    for _metric in ("wall", "cpu"):
+        for _unit in ("s", "ms"):
+            for _suffix in (_unit, "(" + _unit + ")"):
+                EXTRA_TABLE[f"{_metric} {_arm} {_suffix}"] = (_arm + "_" + _metric, _unit)
+
+
+def table_context(columns, cells, field, maximum):
+    if columns.count(field) == 1:
+        value = cells[columns.index(field)]
+        if re.fullmatch(r"[0-9]{1,7}", value):
+            return scenario(int(value), maximum)
+    return 0
+
+
 def paired(columns,cells):
     if not columns or len(columns)!=len(cells) or not cells[0]:
         return
     op=cells[0] if cells[0] in OPS else "unspecified"
     known_week=re.fullmatch(r"w([0-9]{1,3})",cells[0])
-    week=int(known_week[1]) if known_week else 0
+    week=int(known_week[1]) if known_week else table_context(columns, cells, "week", 10000)
+    players=table_context(columns, cells, "players", 1000000)
     for key,value in zip(columns[1:],cells[1:]):
         if columns.count(key)!=1:
             continue
         key=key.strip(chr(96))
-        if key in PAIR:
+        if key in EXTRA_TABLE:
+            if re.fullmatch(NUM,value):
+                metric,unit=EXTRA_TABLE[key]
+                yield op,metric,value,unit,players,week
+        elif key in PAIR:
             match=re.fullmatch("("+NUM+r")\s+(s|ms|kib|mib|gib|bytes)",value)
             if match:
                 name="duration" if match[2] in ("s","ms") else "size"
-                yield op,PAIR[key]+"_"+name,match[1],UNITS[match[2]],0,week
+                yield op,PAIR[key]+"_"+name,match[1],UNITS[match[2]],players,week
         elif header:=re.fullmatch(r"([ab]) (wall|cpu) (s|ms)",key):
             if re.fullmatch(NUM,value):
-                yield op,header[1]+"_"+header[2],value,header[3],0,week
+                yield op,header[1]+"_"+header[2],value,header[3],players,week
         elif header:=re.fullmatch(r"w([0-9]{1,3}) a→b wall \(s\)",key):
             match=re.fullmatch("("+NUM+")→("+NUM+")",value)
             if match:
-                yield op,"a_wall",match[1],"s",0,int(header[1])
-                yield op,"b_wall",match[2],"s",0,int(header[1])
+                yield op,"a_wall",match[1],"s",players,int(header[1])
+                yield op,"b_wall",match[2],"s",players,int(header[1])
         elif key=="instrumented cumulative seconds" and re.fullmatch(NUM,value):
-            yield op,"instrumented_cumulative",value,"s",0,week
+            yield op,"instrumented_cumulative",value,"s",players,week
 
 
-def measures(text, path, stats):
+def measures(text, path, stats, details=False):
     known = path.startswith(KNOWN)
     if path.endswith(b".md"):
         columns = None
@@ -314,16 +371,16 @@ def measures(text, path, stats):
                     elif key in ("players", "week") and value.isdigit():
                         row[key] = int(value)
                 for j, measurement in enumerate(record(row), 1):
-                    yield i, j, measurement
+                    yield i, j, ((measurement, {}) if details else measurement)
             for measurement in paired(columns,cells):
                 j+=1
-                yield i,j,measurement
+                yield i,j,((measurement, {}) if details else measurement)
         return
     lines = text.split("\n") if path.endswith(b".jsonl") else (text,)
     for i, line in enumerate(lines, 1):
         if line.strip():
             try:
-                for j, measurement in enumerate(json_metrics(line, known, path.startswith(b"docs/evidence/native-long-run-reads-")), 1):
+                for j, measurement in enumerate(json_metrics(line, known, path.startswith(b"docs/evidence/native-long-run-reads-"), details), 1):
                     yield i, j, measurement
             except (ValueError, RecursionError, InvalidOperation):
                 stats["invalid_records"] += 1

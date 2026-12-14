@@ -21,6 +21,14 @@ def tab(root,name):
         yield from csv.DictReader(stream,delimiter="\t")
 
 
+def valid_measurement_unit(metric, unit):
+    if unit == "ns":
+        return metric in ("wall", "cpu")
+    if unit == "MB":
+        return metric in ("rss", "peak_rss", "max_rss", "final_rss")
+    return unit in ("s","ms","bytes","KiB","MiB","GiB")
+
+
 def statistics(root,stats):
     start=date.fromisoformat(stats["first"])
     counts=Counter()
@@ -62,7 +70,7 @@ def statistics(root,stats):
         item=catalog[blob]
         require(item["commit_sha"]==row["commit_sha"] and row["committer_unix"]==item["committer_unix"])
         require(row["operation"] in b.OPS or row["operation"] in ("read","unspecified"))
-        require(row["unit"] in ("s","ms","bytes","KiB","MiB","GiB"))
+        require(valid_measurement_unit(row["metric"], row["unit"]))
         require(re.fullmatch("[a-z0-9_]{1,48}",row["metric"]))
         require(re.fullmatch(r"[0-9]+(?:\.[0-9]+)?",row["value"]))
         require(Decimal(row["value"])>=0 and all(row[k].isdecimal() for k in ("line","ordinal","players","week")))
@@ -77,6 +85,7 @@ def statistics(root,stats):
 
 def check(root,mode):
     names=evidence.FILES[mode]|{"metrics.json","README.md"}
+    require(not (root/"SHA256SUMS").is_symlink())
     lines=(root/"SHA256SUMS").read_text(encoding="ascii").splitlines()
     require(len(names)==len(lines))
     for name,line in zip(sorted(names),lines):
@@ -96,7 +105,18 @@ def check(root,mode):
         return states
     counts=Counter()
     seen=set()
+    labels = {"feed": evidence.activity.FEED, "issues": evidence.activity.ISSUE,
+              "activity": evidence.activity.TYPES}
+    require(set(stats["sources"]) <= set(labels))
+    with (root/"events.tsv").open(encoding="ascii") as stream:
+        require(stream.readline() == evidence.activity.HEADER)
     for row in tab(root,"events.tsv"):
+        require(None not in row and None not in row.values())
+        require(row["group"] in labels and row["type"] in labels[row["group"]] | {"other"})
+        require(row["number"].isdecimal())
+        for key in ("before","after"):
+            require(row[key]=="-" or re.fullmatch("[0-9a-f]{40}",row[key]))
+        require(row["ref_sha256"]=="-" or re.fullmatch("[0-9a-f]{64}",row["ref_sha256"]))
         name=row["group"]
         require(name in stats["sources"] and row["id"].isdecimal())
         evidence.census.timestamp(row["at"])
