@@ -1,0 +1,81 @@
+name: Live run evidence diagnostic
+on:
+  push:
+    branches: [audit/run-evidence-v6]
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.repository == 'Jasmetk0/squash-engine-archive' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Fetch only public archive data refs and verify live run evidence
+        shell: bash
+        run: |
+          set -euo pipefail
+          git -c http.followRedirects=false fetch --no-tags --no-recurse-submodules https://github.com/Jasmetk0/squash-engine-archive.git refs/heads/history:refs/remotes/origin/history refs/heads/attempts:refs/remotes/origin/attempts
+          python -B - <<'PY'
+          import json, time
+          from pathlib import Path
+          import run_evidence as r
+          import project_memory as m
+          from ledger import require
+          # Stable public prior-attempt observations, not live source queries.
+          cases = [(35592172371, ["cancelled"]),
+                   (35642313810, ["cancelled", "cancelled"]),
+                   (37902372729, ["failure", "failure"])]
+          for rid, prior_conclusions in cases:
+              start = time.monotonic()
+              full = r.query(Path("."), rid, limit=100, budget=65536)
+              ev = full["evidence"]
+              require(full["next"] is None)
+              summary = ev["coverage"]
+              require(summary["latest_attempt"] > len(prior_conclusions))
+              for n, conclusion in enumerate(prior_conclusions, 1):
+                  row = full["items"][n-1]
+                  require(row["run_attempt"] == n)
+                  require(any(x["source"] == "attempts" and x["record"]["conclusion"] == conclusion
+                              for x in row["observations"]))
+              # Every observed row must resolve to the exact line at its cited cut.
+              for item in full["items"]:
+                  for obs in item["observations"]:
+                      receipt = ev[obs["source"]]
+                      raw = m.Snapshot.blob(receipt["snapshot"], receipt["file"])
+                      line = raw.decode("ascii").splitlines()[obs["line"]-1]
+                      names = ("id workflow_id run_attempt created_at updated_at status conclusion head_sha"
+                               + (" observed_at" if obs["source"] == "attempts" else "")).split()
+                      require(dict(zip(names, line.split("\t"))) == obs["record"])
+              # Exercise stable pagination with a single identity per page.
+              cursor, rows, pages, total = None, [], 0, 0
+              while True:
+                  page = r.query(Path("."), rid, limit=1, budget=4096, cursor=cursor)
+                  require(page["evidence"] == ev)
+                  require(len(m.encode(page)) <= 4096)
+                  total += len(m.encode(page))
+                  rows.extend(page["items"])
+                  pages += 1
+                  cursor = page["next"]
+                  require(pages <= 100)
+                  if cursor is None:
+                      break
+              require(rows == full["items"])
+              print(json.dumps(dict(run=rid, latest=summary["latest_attempt"],
+                                    observed=summary["observed_within_latest"],
+                                    missing=summary["not_observed_within_latest"],
+                                    observations=sum(len(x["observations"]) for x in rows),
+                                    history=ev["history"]["snapshot"], attempts=ev["attempts"]["snapshot"],
+                                    linked=ev["linked_history"]["snapshot"],
+                                    read_bytes_per_query=ev["logical_bytes_read"],
+                                    output_bytes=len(m.encode(full)), pages=pages,
+                                    paged_output_bytes=total, network_requests=ev["network_requests"],
+                                    elapsed_s=round(time.monotonic()-start,3)), sort_keys=True))
+          unknown = r.query(Path("."), 1)
+          require(unknown["evidence"]["coverage"]["latest_attempt"] is None)
+          require(unknown["evidence"]["coverage"]["not_observed_within_latest"] is None)
+          require(not unknown["items"])
+          print("Unknown run preserved as unknown.")
+          PY
