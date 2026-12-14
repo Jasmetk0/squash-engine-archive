@@ -33,6 +33,7 @@ jobs:
         run: |
           .\windows\Test-Setup.ps1
           .\windows\Test-Urgent.ps1
+          .\windows\Test-ManualMetadata.ps1
       - name: Check temporary public metadata replay without exposing payloads
         if: github.event_name == 'push' && runner.os == 'Linux'
         env:
