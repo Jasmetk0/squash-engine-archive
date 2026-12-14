@@ -21,8 +21,28 @@ def schedule(db):
                 FROM current c JOIN version v ON c.version=v.id
                 WHERE c.family='pull_details' AND json_extract(doc,'$.review_comments')>0"""):
             yield f"pulls/{int(number)}/comments", "review_comments", ""
+        # Review-specific pages supplement the PR and repository-wide lists.
+        # Only positive numeric identifiers construct request paths.
+        for review, uri in db.execute("""SELECT DISTINCT v.ident,r.uri FROM version v
+                JOIN observation o ON v.id=o.version JOIN receipt r ON o.n=r.n
+                WHERE v.family='reviews'"""):
+            number = _number(uri)
+            if number and review.isdecimal():
+                yield f"pulls/{number}/reviews/{int(review)}/comments", "review_comments", ""
+        # Bootstrap previously indexed ledgers after upgrading the collector.
+        for family, route, kind in (
+                ("runs","actions/runs/{}/approvals","run_approvals"),
+                ("releases","releases/{}/reactions","reactions"),
+                ("deployments","deployments/{}/statuses","deployment_statuses")):
+            start, end = route.split("{}")
+            for (ident,) in db.execute("""SELECT ident FROM current WHERE family=?
+                    AND NOT EXISTS (SELECT 1 FROM queue q WHERE q.route=? || ident || ?)""",
+                    (family, start, end)):
+                if ident.isdecimal():
+                    yield route.format(int(ident)), kind, ""
 
     with db:
+        db.execute("CREATE INDEX IF NOT EXISTS observation_version ON observation(version,n)")
         db.executemany("INSERT OR IGNORE INTO queue VALUES(?,?,?,0,0)", tasks())
         db.execute("CREATE INDEX IF NOT EXISTS origin_priority ON queue(family,last)")
         db.execute("CREATE INDEX IF NOT EXISTS open_cursor ON cursor(task) WHERE next!=''")
@@ -36,10 +56,13 @@ def next_child(db, now, turn):
         WHERE c.task LIKE 'work:%' AND c.next!='' AND q.due<=?
         AND (q.route LIKE 'actions/runs/%' OR q.route LIKE 'pulls/%'
              OR q.route LIKE 'issues/%') ORDER BY q.last LIMIT 1""", (now,)).fetchone()
-    if part:
+    if part and turn % 3 != 1:
         return part
-    lane = ("attempts", "jobs", "reviews", None, "files", "jobs",
-            "pull_commits", None, "pull_details", "attempts", "timeline", None)[turn % 12]
+    lanes = ("attempts", "jobs", "reviews", None, "files", "jobs",
+             "pull_commits", None, "pull_details", "attempts", "timeline", None,
+             "annotations", "checks", "suites", "statuses", "reactions",
+             "review_comments", "run_approvals", "jobs", "attempts", None, "deployment_statuses")
+    lane = lanes[turn % len(lanes)]
     if lane:
         return db.execute("""SELECT route,family,subkey FROM queue
             WHERE family=? AND due<=? ORDER BY last,rowid LIMIT 1""", (lane,now)).fetchone()

@@ -21,6 +21,10 @@ from http.client import HTTPException
 from urllib.error import HTTPError
 from zipfile import is_zipfile
 
+import history_targets
+
+HISTORICAL = frozenset(history_targets.OLDER + history_targets.LATER)
+
 
 MIB = 1024 ** 2
 MAX_MIB = 65536
@@ -76,7 +80,7 @@ def _write(path, data):
 
 
 def _check_blob(path, size, digest):
-    _check(not _linked(path) and path.is_file() and path.stat().st_size == size)
+    _check(not _linked(path) and path.is_file() and path.stat().st_nlink == 1 and path.stat().st_size == size)
     with path.open("rb") as stream:
         _check(hashlib.file_digest(stream, "sha256").hexdigest() == digest)
 
@@ -188,12 +192,27 @@ class _Store:
                     _check_blob(obj, obj.stat().st_size, obj.name)
                     counts["orphans"] += 1
             _check(self.seq > 0 or not counts["orphans"])
-        return dict(counts, objects=len(sizes), bytes=sum(sizes.values()), next_expiry=earliest)
+        partials = self.home / ".pending-transfers"
+        _check(not _linked(partials))
+        staged = 0
+        if partials.is_dir():
+            for path in partials.iterdir():
+                _check(re.fullmatch("[0-9a-f]{64}", path.name) and not _linked(path)
+                       and path.is_file() and path.stat().st_nlink == 1)
+                staged += path.stat().st_size
+        return dict(counts, objects=len(sizes), bytes=sum(sizes.values()), next_expiry=earliest,
+                    unverified_partial_bytes=staged,
+                    range_unsupported=sum(t.get("error") == "range_unavailable"
+                                          for t in self.tasks.values()))
 
 
 def _candidates(data, logs):
     ident = int(data["id"])
     _check(ident > 0)
+    ref = data if logs else (data.get("workflow_run") or {})
+    run_id = int(ref.get("id") or 0)
+    _check(run_id >= 0)
+    historical = ref.get("head_sha") in HISTORICAL
     if logs:
         # Earlier attempts are final even while a rerun is in flight.
         last = int(data.get("run_attempt") or 1)
@@ -201,13 +220,13 @@ def _candidates(data, logs):
             last -= 1
         for attempt in range(1, last + 1):
             yield dict(key=f"runs/{ident}/attempts/{attempt}/logs", attempt=attempt,
-                       state="queued", order=data.get("created_at") or "",
+                       run_id=ident, historical=historical, state="queued", order=data.get("created_at") or "",
                        claim="", estimate=0, tries=0)
     else:
         match = re.fullmatch(r"sha256:([a-fA-F0-9]{64})", data.get("digest") or "")
         _check(not data.get("digest") or match)
         yield dict(key=f"artifacts/{ident}/zip", attempt=0,
-                   state="expired" if data.get("expired") else "queued",
+                   run_id=run_id, historical=historical, state="expired" if data.get("expired") else "queued",
                    order=data.get("expires_at") or "9999",
                    claim=match[1].lower() if match else "",
                    estimate=max(0, int(data.get("size_in_bytes") or 0)), tries=0)
@@ -242,16 +261,28 @@ def _enqueue(store, records):
             for task in _candidates(record, logs):
                 name = task["key"]
                 old = batch.get(name, store.tasks.get(name))
+                if old and not logs:
+                    # An incomplete later page must not downgrade an earlier trusted digest.
+                    if old["claim"]:
+                        _check(not task["claim"] or old["claim"] == task["claim"])
+                        task["claim"] = old["claim"]
+                    task["run_id"] = task["run_id"] or old.get("run_id", 0)
+                    task["historical"] |= old.get("historical", False)
                 if old is None:
                     batch[name] = task
                 elif not logs and old["state"] != "saved":
                     if (old["state"] == "expired") != (task["state"] == "expired"):
                         batch[name] = task
-                    elif any(old[field] != task[field] for field in ("order", "claim", "estimate")):
+                    elif any(old.get(field) != task[field] for field in
+                             ("order", "claim", "estimate", "historical", "run_id")):
                         batch[name] = dict(old, order=task["order"], claim=task["claim"],
-                                           estimate=task["estimate"])
+                                           estimate=task["estimate"], run_id=task["run_id"],
+                                           historical=task["historical"])
                 elif not logs and task["claim"]:
                     _check(task["claim"] == old["sha256"])
+                    if not old["claim"] or not old.get("run_id") and task["run_id"]:
+                        batch[name] = dict(old, claim=task["claim"], run_id=task["run_id"],
+                                           historical=task["historical"])
             if len(batch) >= 100:
                 store.commit(list(batch.values()))
                 batch.clear()
@@ -335,25 +366,132 @@ def _download(store, api, task, transfer):
             path.unlink(missing_ok=True)
 
 
+def _segment(store, api, task, transfer):
+    """Resume only artifacts whose entire payload has a known SHA-256 and length."""
+    digest = task["claim"]
+    total = task["estimate"]
+    _check(re.fullmatch("[0-9a-f]{64}", digest) and total > 0)
+    folder = store.home / ".pending-transfers"
+    _check(not _linked(folder))
+    folder.mkdir(mode=0o700, exist_ok=True)
+    path = folder / digest
+    _check(not _linked(path))
+    if path.exists():
+        info = path.stat()
+        _check(stat.S_ISREG(info.st_mode) and info.st_nlink == 1)
+        if info.st_size > total:
+            path.unlink()
+    offset = path.stat().st_size if path.exists() else 0
+    route = "actions/" + task["key"]
+    if offset < total:
+        if _available(folder) < total - offset:
+            raise _NoSpace()
+        with (api.open_binary_range(route, offset) if offset else api.open_binary(route)) as response:
+            headers = getattr(response, "headers", {})
+            code = getattr(response, "status", 200)
+            if code == 206:
+                expected = f"bytes {offset}-{total - 1}/{total}"
+                if headers.get("Content-Range") != expected:
+                    raise _Gap("range")
+            elif code == 200 and not headers.get("Content-Range"):
+                # If the CDN ignored Range, never append the new body to the prefix.
+                if offset and total > transfer["left"]:
+                    return dict(task, state="deferred", error="range_unavailable")
+                offset = 0
+            else:
+                raise _Gap("status")
+            if headers.get("Content-Encoding", "identity") != "identity":
+                raise _Gap("encoding")
+            if headers.get("Content-Length", str(total - offset)) != str(total - offset):
+                raise _Gap("size")
+            flags = os.O_WRONLY | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+            with os.fdopen(os.open(path, flags, 0o600), "wb") as out:
+                info = os.fstat(out.fileno())
+                _check(stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and not _linked(path))
+                if offset:
+                    _check(info.st_size == offset)
+                    out.seek(offset)
+                else:
+                    out.truncate(0)
+                allowance = transfer["left"]
+                if total - offset > allowance:
+                    # Reserve capacity for small files and logs in the same pass.
+                    allowance = max(1, allowance * 3 // 4)
+                written = 0
+                next_check = 0
+                while offset < total and allowance:
+                    if written >= next_check:
+                        next_check = written + 64 * MIB
+                        if _available(folder) < min(64 * MIB, total - offset, allowance):
+                            raise _NoSpace()
+                    chunk = response.read(min(MIB, total - offset, allowance))
+                    if not chunk:
+                        raise _Gap("truncated")
+                    transfer["left"] -= len(chunk)
+                    allowance -= len(chunk)
+                    offset += len(chunk)
+                    written += len(chunk)
+                    out.write(chunk)
+                out.flush()
+                os.fsync(out.fileno())
+        if offset < total:
+            return dict(task, state="deferred", error="partial", deferred_ns=time.time_ns())
+    # Also covers a process killed after closing a complete staging file.
+    try:
+        _check_blob(path, total, digest)
+    except ValueError:
+        path.unlink(missing_ok=True)
+        raise _Gap("digest") from None
+    target = store.objects / digest
+    _check(not os.path.lexists(target))
+    os.replace(path, target)
+    _sync(store.objects)
+    return dict(task, state="saved", size=total, sha256=digest, error="", retry=0)
+
+
+def _priority(task, budget):
+    # Oldest deferred object gets a reserved turn at the start of the next cycle.
+    estimate = task["estimate"]
+    return (task["tries"] if task["attempt"] else 0, task["order"],
+            not task.get("historical", False), task["state"] != "deferred",
+            estimate if estimate <= budget else 0, task["key"])
+
+
 def _try_one(store, api, task, transfer):
+    attempted = transfer.setdefault("attempted", set())
+    if task["key"] in attempted:
+        return False
+    attempted.add(task["key"])
+    ranged = (task["claim"] and task["estimate"] > 0 and not task["attempt"]
+              and hasattr(api, "open_binary_range"))
+    source = getattr(api, "origin_kind", "github")
     if task["claim"]:
+        _check(re.fullmatch("[0-9a-f]{64}", task["claim"]))
         obj = store.objects / task["claim"]
         if obj.exists() and not _linked(obj):
             size = obj.stat().st_size
             _check_blob(obj, size, task["claim"])
             _check(task["attempt"] or not task["estimate"] or task["estimate"] == size)
-            store.commit([dict(task, state="saved", sha256=task["claim"], size=size, error="", retry=0)])
+            store.commit([dict(task, state="saved", sha256=task["claim"], size=size,
+                               origin="object", saved_ns=time.time_ns(), error="", retry=0)])
             return True
-    if task["estimate"] > transfer["left"]:
+    if ranged:
+        # Distinct artifact IDs can name the same bytes. Advance their shared
+        # prefix only once per cycle, but reuse a committed blob immediately.
+        touched = transfer.setdefault("ranges", set())
+        if task["claim"] in touched:
+            return False
+        touched.add(task["claim"])
+    if (not ranged or transfer.get("whole_only")) and task["estimate"] > transfer["left"]:
         if task["state"] == "queued":
-            store.commit([dict(task, state="deferred")])
+            store.commit([dict(task, state="deferred", deferred_ns=time.time_ns())])
         return False
-    if max(task["estimate"], 1) > _available(store.home):
+    if not ranged and max(task["estimate"], 1) > _available(store.home):
         if task.get("error") != "space":
             store.commit([dict(task, state="deferred", error="space")])
         return False
     try:
-        row = _download(store, api, task, transfer)
+        row = (_segment if ranged else _download)(store, api, task, transfer)
     except _NoSpace:
         row = dict(task, state="deferred", error="space")
     except _TooLarge as exc:
@@ -374,6 +512,14 @@ def _try_one(store, api, task, transfer):
         if tries >= 3 and reason in {"http_404", "http_410"}:
             delay = 7 * 86400
         row = dict(task, state="failed", tries=tries, error=reason, retry=int(time.time()) + delay)
+    if row["state"] == "saved":
+        row.update(origin=source, saved_ns=time.time_ns())
+        if task["claim"] and not ranged:
+            folder = store.home / ".pending-transfers"
+            if folder.exists() and not _linked(folder):
+                (folder / task["claim"]).unlink(missing_ok=True)
+    elif row["state"] == "deferred":
+        row.setdefault("deferred_ns", time.time_ns())
     store.commit([row])
     if row.get("error") in {"http_401", "http_403", "http_429"}:
         raise RuntimeError("rescue access or rate limit")
@@ -384,8 +530,15 @@ def _drain(store, api, transfer, first):
     now = time.time()
     ready = sorted((t for t in store.tasks.values()
                     if t["state"] in {"queued", "deferred", "failed"} and t.get("retry", 0) <= now),
-                   key=lambda t: (t["tries"] if t["attempt"] else 0,
-                                  t["order"], t["state"] != "deferred", t["key"]))
+                   key=lambda t: _priority(t, transfer["left"]))
+    if first:
+        deferred = [t for t in ready if not t["attempt"] and t["state"] == "deferred"
+                    and t.get("error") != "space"
+                    and (t.get("error") != "range_unavailable" or t["estimate"] <= transfer["left"])]
+        if deferred:
+            oldest = min(deferred, key=lambda t: t.get("deferred_ns", 0))
+            ready.remove(oldest)
+            ready.insert(0, oldest)
     artifacts = iter(t for t in ready if not t["attempt"])
     logs = iter(t for t in ready if t["attempt"])
     if first:
