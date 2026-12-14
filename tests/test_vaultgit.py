@@ -117,6 +117,64 @@ class GitVaultTests(unittest.TestCase):
         git.restore(disk/"restored",self.destination)
         self.assertEqual(git._git(self.destination,"cat-file","blob",detached+":file"),b"historical")
 
+    def test_portable_baseline_is_backed_up_and_coverage_rechecked_offline(self):
+        import archive
+        import hashlib
+        import shutil
+        detached = self.commit("historical", self.one)
+        missing = "a" * 40
+        raw = ("sha\n" + self.one + "\n").encode("ascii")
+        cache = self.root / "baseline-20652.tsv"
+        cache.write_bytes(raw)
+        if os.name != "nt":
+            cache.chmod(0o600)
+        else:
+            self.enterContext(patch.object(archive, "secure", side_effect=lambda p:p))
+        self.enterContext(patch.object(history_targets, "BASELINE_BYTES", len(raw)))
+        self.enterContext(patch.object(history_targets, "BASELINE_COUNT", 1))
+        self.enterContext(patch.object(history_targets, "SHA256", hashlib.sha256(raw).hexdigest()))
+        self.enterContext(patch.object(history_targets, "OLDER", [detached]))
+        self.enterContext(patch.object(history_targets, "LATER", []))
+        git.capture(self.root, candidates=[detached, self.one])
+        self.origin.rename(self.root.parent / "offline-source")
+        full = archive.verify(self.root)
+        self.assertTrue(full["verified"])
+        self.assertTrue(full["coverage_complete"])
+        self.assertEqual((full["baseline_ids"], full["git"]["missing"]), (1, 0))
+
+        # A newly known but unavailable revision does not invalidate intact
+        # bytes, nor should it prevent making a backup of partial progress.
+        with patch.object(history_targets, "LATER", [missing]):
+            partial = archive.verify(self.root)
+            self.assertTrue(partial["verified"])
+            self.assertFalse(partial["coverage_complete"])
+            self.assertEqual(partial["git"]["missing"], 1)
+            disk = self.root.parent / "second"
+            disk.mkdir(mode=0o700)
+            a = archive.duplicate(self.root, disk / "copy")
+            self.assertIn(cache.name, json.loads((disk / "copy" / "CHECKSUMS.json").read_bytes()))
+            shutil.rmtree(self.root)
+            restored = disk / "restored"
+            b = archive.duplicate(disk / "copy", restored, restore=True)
+            self.assertEqual(a["manifest_sha256"], b["manifest_sha256"])
+            self.assertEqual((restored / cache.name).read_bytes(), raw)
+            self.assertEqual((b["baseline_ids"], b["git"]["missing"]), (1, 1))
+            self.assertFalse(b["coverage_complete"])
+            git.restore(restored, self.destination)
+            self.assertEqual(git._git(self.destination, "cat-file", "blob",
+                                      detached + ":file"), b"historical")
+            # Legacy copies without this cache are still readable, but
+            # cannot claim baseline coverage. No network recovery is attempted.
+            (restored / cache.name).unlink()
+            legacy = archive.verify(restored)
+            self.assertEqual(legacy["baseline_ids"], 0)
+            self.assertFalse(legacy["coverage_complete"])
+            with self.assertRaises(git.VaultError):
+                history_targets.baseline(restored, offline=True)
+            (disk / "copy" / cache.name).unlink()
+            with self.assertRaises(ValueError):
+                archive.duplicate(disk / "copy", disk / "tampered", restore=True)
+
     def test_baseline_corruption_does_not_block_current_refs(self):
         cache = self.root / "metadata"
         cache.mkdir()
