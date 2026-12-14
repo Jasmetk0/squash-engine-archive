@@ -77,6 +77,8 @@ class Client:
             conn.request("GET", path, headers=headers)
             res = conn.getresponse()
             remaining = res.getheader("X-RateLimit-Remaining")
+            if not git and remaining is not None:
+                self.remaining=int(remaining)
             if res.status == 429 or res.getheader("Retry-After") or (
                 remaining is not None and int(remaining) <= 3
             ):

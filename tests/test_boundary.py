@@ -1,4 +1,8 @@
 import sqlite3
+import os
+import subprocess
+import re
+import textwrap
 import unittest
 from pathlib import Path
 
@@ -27,3 +31,44 @@ class Boundary(unittest.TestCase):
             self.assertNotIn(forbidden,workflow)
         urls=[line.strip() for line in workflow.splitlines() if line.strip().startswith("url=")]
         self.assertEqual(urls,["url=https://github.com/Jasmetk0/squash-engine-archive.git"]*2)
+
+    def test_scheduled_writers_never_run_pr_code(self):
+        for name in ("reconcile","history","evidence"):
+            workflow=Path(f".github/workflows/{name}.yml").read_text()
+            self.assertIn("github.ref == 'refs/heads/buuk'",workflow)
+            self.assertIn("github.event.repository.private == false",workflow)
+            self.assertIn("github.repository == 'Jasmetk0/squash-engine-archive'",workflow)
+            self.assertIn("persist-credentials: false",workflow)
+            for pattern in ("pull_request","  push:","squash-tour-beta","upload-artifact","self-hosted",
+                            "secrets.","--force","SEA_TOKEN"):
+                self.assertNotIn(pattern,workflow)
+            for line in workflow.splitlines():
+                if "https://" in line:
+                    self.assertIn("https://github.com/Jasmetk0/squash-engine-archive.git",line)
+
+    def test_schedule_and_publishing_contracts(self):
+        for workflow, cron, target in (
+            ("history", "17 */6 * * *", "history"),
+            ("reconcile", "23 2 * * 1", "history"),
+            ("evidence", "49 3 * * *", "$DATASET"),
+        ):
+            data = Path(f".github/workflows/{workflow}.yml").read_text(encoding="utf-8")
+            self.assertIn("schedule:\n    - cron: '" + cron + "'", data)
+            self.assertIn('git push "$url" "$next:refs/heads/' + target + '"', data)
+            self.assertEqual(data.count("git push "), 1)
+            self.assertIn("sha256sum --strict -c SHA256SUMS", data)
+            if target == "history":
+                self.assertIn("group: archive-history", data)
+                self.assertIn("base-sha", data)
+            else:
+                self.assertIn("dataset: [statistics, conversations, events, attempts]", data)
+            blocks = re.findall(r"^        run: \|\n((?:          .*\n?)+)", data, re.M)
+            self.assertGreaterEqual(len(blocks), 2)
+            if os.name == "posix":
+                for block in blocks:
+                    # Only parse shell syntax, never execute a publishing step.
+                    result = subprocess.run(["bash", "--noprofile", "--norc", "-n"],
+                                            input=textwrap.dedent(block).encode(),
+                                            capture_output=True, timeout=5,
+                                            env={"PATH": os.environ["PATH"]})
+                    self.assertEqual(result.returncode, 0)

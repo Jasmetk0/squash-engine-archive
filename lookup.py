@@ -1,5 +1,7 @@
 """Tiny, offline, fixed-shape answers from a public history checkout."""
 import argparse
+from collections import Counter
+from datetime import date
 import csv
 import hashlib
 import json
@@ -19,7 +21,25 @@ def read_checked(root, name):
     return data.decode("ascii").splitlines(keepends=True)
 
 
-def lookup(root, *, number=None, commit=None, due=None):
+def lookup(root, *, number=None, commit=None, due=None, day=None, discussion=None, run=None):
+    if day is not None:
+        if date.fromisoformat(day).isoformat()!=day:
+            raise ValueError("use YYYY-MM-DD")
+        rows=csv.DictReader(read_checked(root,"daily.tsv"),delimiter="\t")
+        return [{k:int(v) for k,v in row.items() if k!="date"} for row in rows if row["date"]==day]
+    if discussion is not None:
+        rows=csv.DictReader(read_checked(root,"conversations.tsv"),delimiter="\t")
+        result=Counter()
+        for row in rows:
+            if row["number"]==str(discussion):
+                key=row["kind"]+"_"+row["state"]
+                if not re.fullmatch("[a-z]{2,12}_[A-Z_]{1,20}",key):
+                    raise ValueError()
+                result[key]+=1
+        return [dict(result)] if result else []
+    if run is not None:
+        rows=csv.DictReader(read_checked(root,"runs.tsv")[1:],delimiter="\t")
+        return [row for row in rows if row["id"]==str(run)]
     if number is not None:
         lines=read_checked(root,"timeline.tsv")
         if lines[0]!=timeline.HEADER:
@@ -43,6 +63,9 @@ if __name__=="__main__":
     p.add_argument("root",type=Path)
     g=p.add_mutually_exclusive_group(required=True)
     g.add_argument("--number",type=int)
+    g.add_argument("--day")
+    g.add_argument("--discussion",type=int)
+    g.add_argument("--run",type=int)
     g.add_argument("--commit")
     g.add_argument("--due",type=int)
     try:
