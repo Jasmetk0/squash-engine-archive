@@ -18,6 +18,9 @@ from pathlib import Path
 import re
 import subprocess
 
+import benchmark_index as batch
+from vaultgit import _link
+
 CATALOG = 'b2a7ed44ac1a38e10a29626b74cccf9b5f3a1cf9'
 INDEXES = (
     ('0c53aa96f118832eab4e8264b14a09da7c25f4a0', ('commit_sha',)),
@@ -51,29 +54,44 @@ def oid(value):
     return type(value) is str and re.fullmatch(r'[0-9a-f]{40}', value) is not None and value != '0'*40
 
 
-def git(repo, *args, data=None):
-    env = {k:v for k,v in os.environ.items() if not k.startswith('GIT_')}
-    env.update(GIT_CONFIG_NOSYSTEM='1', GIT_CONFIG_GLOBAL=os.devnull,
-               GIT_TERMINAL_PROMPT='0', GIT_NO_LAZY_FETCH='1', GIT_OPTIONAL_LOCKS='0',
-               GIT_NO_REPLACE_OBJECTS='1')
-    return subprocess.run(['git','-C',str(repo),'-c','protocol.allow=never',*args],
-                          input=data,env=env,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,
-                          timeout=30,check=False)
+def git_dir(repo):
+    """Use a trusted local bare repository or ordinary checkout, never a linked worktree."""
+    path = Path(repo).absolute()
+    require('..' not in path.parts and path.is_dir() and
+            not any(_link(p) for p in (path, *path.parents)), 'invalid repository path')
+    dotgit = path / '.git'
+    if os.path.lexists(dotgit):
+        require(dotgit.is_dir() and not _link(dotgit), 'linked Git directory is not supported')
+        path = dotgit
+    require((path / 'HEAD').is_file() and (path / 'objects').is_dir() and
+            not any(_link(p) for p in (path / 'HEAD', path / 'objects')),
+            'invalid local Git directory')
+    return path
 
 
 def read_blob(repo, sha, limit):
     require(oid(sha),'invalid blob ID')
-    size=git(repo,'cat-file','-s',sha)
-    if size.returncode:
+    repo = git_dir(repo)
+    # Exact object type, identity and size before reading; the shared Git reader
+    # disables inherited Git configuration and transports and caps every output.
+    metadata = batch.git(repo, 'cat-file', '--batch-check=%(objectname) %(objecttype) %(objectsize)',
+                         data=(sha + '\n').encode('ascii'), cap=128)
+    parts = metadata.decode('ascii').split()
+    if parts == [sha, 'missing']:
         return None
-    n=int(size.stdout)
+    require(len(parts) == 3 and parts[0] == sha and parts[1] == 'blob',
+            'unexpected blob metadata')
+    n = int(parts[2])
     if not 0 <= n <= limit:
         raise OverflowError('blob limit')
-    raw=git(repo,'cat-file','blob',sha)
-    require(raw.returncode==0 and len(raw.stdout)==n and
-            hashlib.sha1(b'blob '+str(n).encode('ascii')+b'\0'+raw.stdout).hexdigest()==sha,
-            'blob verification failed')
-    return raw.stdout
+    raw = batch.git(repo, 'cat-file', 'blob', sha, cap=n)
+    require(len(raw) == n, 'blob size mismatch')
+    # Git's object-format implementation verifies the original object ID.
+    # No -w, no filters, no application-level SHA-1 integrity primitive.
+    actual = batch.git(repo, 'hash-object', '-t', 'blob', '--stdin', '--no-filters',
+                       data=raw, cap=64)
+    require(actual.strip() == sha.encode('ascii'), 'blob verification failed')
+    return raw
 
 
 def tsv(raw, columns):
@@ -158,10 +176,9 @@ def commit_types(repo, shas):
         return set()
     shas=sorted(set(shas))
     require(all(map(oid,shas)),'invalid candidate ID')
-    result=git(repo,'cat-file','--batch-check=%(objectname) %(objecttype)',
-               data=('\n'.join(shas)+'\n').encode('ascii'))
-    require(result.returncode==0,'object verification failed')
-    rows=result.stdout.decode('ascii').splitlines()
+    result=batch.git(git_dir(repo), 'cat-file', '--batch-check=%(objectname) %(objecttype)',
+                     data=('\n'.join(shas)+'\n').encode('ascii'), cap=60 * len(shas))
+    rows=result.decode('ascii').splitlines()
     require(len(rows)==len(shas),'incomplete object verification')
     available=set()
     for sha,line in zip(shas,rows):
@@ -173,7 +190,7 @@ def commit_types(repo, shas):
 
 
 def audit(source,archive,catalog=CATALOG,indexes=INDEXES):
-    require(git(source,'rev-parse','--is-bare-repository').stdout.strip()==b'true','source must be bare')
+    require(batch.git(git_dir(source), 'rev-parse', '--is-bare-repository', cap=32).strip()==b'true','source must be bare')
     known=known_ids(archive,indexes)
     rows=list(tsv(read_blob(archive,catalog,INDEX_LIMIT),('blob_sha','commit_sha','format','bytes')))
     require(len(rows)<=MAX_REPORTS and len({r['blob_sha'] for r in rows})==len(rows),'invalid catalog identity')

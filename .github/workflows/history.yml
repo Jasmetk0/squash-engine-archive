@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   publish:
-    if: github.repository == 'Jasmetk0/squash-engine-archive' && github.ref == 'refs/heads/buuk'
+    if: github.repository == 'Jasmetk0/squash-engine-archive' && github.ref == 'refs/heads/buuk' && github.event.repository.private == false
     runs-on: ubuntu-24.04
     timeout-minutes: 18
     steps:

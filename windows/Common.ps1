@@ -113,7 +113,40 @@ function Assert-ArchiveTree([string]$Path) {
     }
 }
 
-function New-ArchiveProcess([string]$Base, [string]$Python, [string]$Git, [ValidateSet('sync','verify')]$Operation, [bool]$Authenticated, [ValidateRange(0,65536)][int]$MaxMiB = 1024) {
+function Assert-ArchiveFileRules([Security.AccessControl.FileSecurity]$Acl) {
+    $sid = [Security.Principal.SecurityIdentifier]
+    $user = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    if ($Acl.GetOwner($sid).Value -ne $user) { throw 'Unexpected private file owner.' }
+    $ownerAllowed = $false
+    foreach ($rule in $Acl.GetAccessRules($true, $true, $sid)) {
+        if ($rule.AccessControlType -ne 'Allow') { continue }
+        $id = $rule.IdentityReference.Value
+        if ($id -ne $user -and $id -ne 'S-1-5-18') { throw 'Private file grants unrelated access.' }
+        if ($id -eq $user) { $ownerAllowed = $true }
+    }
+    if (!$ownerAllowed) { throw 'Missing owner access.' }
+}
+
+function Assert-ArchivePrivateFile([string]$Path) {
+    Assert-ArchivePath $Path
+    Assert-OrdinaryItem ([IO.File]::GetAttributes($Path))
+    Assert-ArchiveFileRules ([IO.File]::GetAccessControl($Path))
+}
+
+function Assert-ArchiveProgram([string]$Path, [ValidateSet('python.exe','git.exe')][string]$Name) {
+    Assert-ArchivePath $Path
+    if ([IO.Path]::GetFileName($Path) -ne $Name -or $Path.Contains(';') -or
+        $Path -match '\\WindowsApps\\') { throw 'Unexpected executable.' }
+    if (![IO.File]::Exists($Path)) { throw 'Missing executable.' }
+    Assert-OrdinaryItem ([IO.File]::GetAttributes($Path))
+    $parent = [IO.Directory]::GetParent($Path)
+    while ($null -ne $parent) {
+        Assert-OrdinaryItem $parent.Attributes
+        $parent = $parent.Parent
+    }
+}
+
+function New-ArchiveProcess([string]$Base, [string]$Python, [string]$Git, [ValidateSet('sync','verify')]$Operation, [bool]$Authenticated, [ValidateRange(0,65536)][int]$MaxMiB = 65536) {
     Assert-ArchivePath $Base
     $start = [Diagnostics.ProcessStartInfo]::new()
     $start.UseShellExecute = $false

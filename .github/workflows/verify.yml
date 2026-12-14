@@ -3,12 +3,15 @@ on:
   push:
     branches: [buuk]
   pull_request:
-    branches: [buuk]
+    branches: [buuk, archive/foundation-v1, archive/coverage-v2, archive/permanent-history-v3, archive/portable-git-v4, archive/memory-v4]
 permissions:
   contents: read
+concurrency:
+  group: archive-verify-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 jobs:
   verify:
-    if: github.repository == 'Jasmetk0/squash-engine-archive'
+    if: github.repository == 'Jasmetk0/squash-engine-archive' && github.event.repository.private == false
     strategy:
       fail-fast: false
       matrix:
@@ -27,7 +30,9 @@ jobs:
       - name: Validate Windows setup without activation
         if: runner.os == 'Windows'
         shell: powershell
-        run: .\windows\Test-Setup.ps1
+        run: |
+          .\windows\Test-Setup.ps1
+          .\windows\Test-Urgent.ps1
       - name: Check temporary public metadata replay without exposing payloads
         if: github.event_name == 'push' && runner.os == 'Linux'
         env:
@@ -47,3 +52,24 @@ jobs:
           hash=$(git show FETCH_HEAD^:SHA256SUMS | awk '$2=="runs.tsv" {print $1}')
           test "$hash" = "$(sha256sum "$RUNNER_TEMP/previous.tsv" | cut -d' ' -f1)"
           python audit_public.py "$RUNNER_TEMP/receipt" "$RUNNER_TEMP/previous.tsv"
+      - name: Validate published public projections as data only
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          url=https://github.com/Jasmetk0/squash-engine-archive.git
+          for dataset in statistics conversations events; do
+            git -c http.followRedirects=false fetch --depth=1 --no-tags "$url" "refs/heads/$dataset"
+            mkdir "$RUNNER_TEMP/$dataset"
+            case "$dataset" in
+              statistics) files="daily.tsv timeline.tsv reports.tsv benchmarks.tsv" ;;
+              conversations) files=conversations.tsv ;;
+              events) files=events.tsv ;;
+            esac
+            for name in README.md metrics.json SHA256SUMS $files; do
+              git show "FETCH_HEAD:$name" > "$RUNNER_TEMP/$dataset/$name"
+            done
+            (cd "$RUNNER_TEMP" && python -E -s "$GITHUB_WORKSPACE/verify_evidence.py" "$dataset" "$dataset")
+          done
+      - name: Verify typed prior attempts against their run identities
+        if: runner.os == 'Linux'
+        run: python3 -B attempt_index.py verify

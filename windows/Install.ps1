@@ -1,6 +1,6 @@
 #requires -Version 5.1
 [CmdletBinding()]
-param([switch]$Activate, [switch]$WithToken, [ValidateRange(0,65536)][int]$MaxMiB = 1024)
+param([switch]$Activate, [switch]$WithToken, [ValidateRange(0,65536)][int]$MaxMiB = 65536)
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 if (!$Activate) {
@@ -14,11 +14,8 @@ if (Test-Path -LiteralPath $base) { throw 'Existing installation or vault. Refus
 
 $python = (Get-Command python.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
 $git = (Get-Command git.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
-foreach ($program in @($python, $git)) {
-    Assert-ArchivePath $program
-    Assert-OrdinaryItem ([IO.File]::GetAttributes($program))
-    if ($program -match '\\WindowsApps\\') { throw 'Use an installed executable, not an app alias.' }
-}
+Assert-ArchiveProgram $python 'python.exe'
+Assert-ArchiveProgram $git 'git.exe'
 & $python -I -S -B -c 'import sys; sys.exit(int(sys.version_info < (3, 11)))'
 if ($LASTEXITCODE -ne 0) { throw 'Python 3.11+ required.' }
 & $git --version | Out-Null

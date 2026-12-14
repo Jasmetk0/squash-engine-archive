@@ -1,8 +1,10 @@
 import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
 import report_sha_audit as a
 
 A='a'*40
@@ -12,8 +14,8 @@ B='b'*40
 def raw(obj): return json.dumps(obj).encode()
 
 
-def init(repo):
-    subprocess.run(['git','init','--bare',str(repo)],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+def init(repo, bare=True):
+    subprocess.run(['git','init',*(['--bare'] if bare else []),str(repo)],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
 
 
 def blob(repo,body):
@@ -77,6 +79,40 @@ class AuditTests(unittest.TestCase):
             tree=subprocess.run(['git','-C',str(src),'mktree'],input=b'',stdout=subprocess.PIPE,check=True).stdout.decode().strip()
             commit=subprocess.run(['git','-C',str(src),'-c','user.name=Synthetic','-c','user.email=test@example.invalid','commit-tree',tree,'-m','synthetic'],stdout=subprocess.PIPE,check=True).stdout.decode().strip()
             self.assertEqual(a.commit_types(src,[commit,A]),{commit})
+            with self.assertRaises(ValueError): a.read_blob(src,commit,4096)
+            self.assertIsNone(a.read_blob(src,A,4096))
+
+    def test_blob_reader_uses_bounded_git_identity_without_writing(self):
+        with tempfile.TemporaryDirectory() as d:
+            src=Path(d)/'source.git';init(src)
+            payload=b'\x00\xff\nsynthetic'
+            bid=blob(src,payload)
+            objects=src/'objects'
+            before={p.relative_to(objects) for p in objects.rglob('*') if p.is_file()}
+            original=a.batch.git
+            with mock.patch.object(a.batch,'git',wraps=original) as reader:
+                self.assertEqual(a.read_blob(src,bid,len(payload)),payload)
+                self.assertEqual([call.kwargs['cap'] for call in reader.call_args_list],[128,len(payload),64])
+                hash_call=reader.call_args_list[-1]
+                self.assertIn('--no-filters',hash_call.args)
+                self.assertNotIn('-w',hash_call.args)
+            after={p.relative_to(objects) for p in objects.rglob('*') if p.is_file()}
+            self.assertEqual(before,after)
+            def wrong_identity(repo,*args,**kwargs):
+                if args[0]=='hash-object': return A.encode()+b'\n'
+                return original(repo,*args,**kwargs)
+            with mock.patch.object(a.batch,'git',side_effect=wrong_identity):
+                with self.assertRaises(ValueError): a.read_blob(src,bid,len(payload))
+
+    def test_ordinary_archive_checkout_and_inherited_git_environment(self):
+        with tempfile.TemporaryDirectory() as d:
+            arc=Path(d)/'archive';foreign=Path(d)/'foreign.git';init(arc,bare=False);init(foreign)
+            body=b'archive-only synthetic bytes'
+            bid=blob(arc,body)
+            with mock.patch.dict(os.environ,{'GIT_DIR':str(foreign),'GIT_OBJECT_DIRECTORY':str(foreign/'objects')}):
+                self.assertEqual(a.read_blob(arc,bid,len(body)),body)
+            self.assertEqual(a.git_dir(arc),arc.absolute()/'.git')
+            self.assertIsNone(a.read_blob(foreign,bid,len(body)))
 
 
 if __name__=='__main__':unittest.main(verbosity=2)
