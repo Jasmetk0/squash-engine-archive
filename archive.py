@@ -171,7 +171,8 @@ def verify(root, replace=False):
             data["git"]=vaultgit.verify(root,candidates=ids)
             data["baseline_ids"]=len(baseline)
             data["verified"]=True
-            data["coverage_complete"]=bool(baseline) and data["git"]["missing"]==0
+            data["coverage_complete"]=(bool(baseline) and data["git"]["missing"]==0
+                                       and data["git"].get("recovery_plan", {}).get("missing", 0)==0)
         else:
             data["git"]=vaultgit.verify(root)
     if (root/"rescue").is_dir():
@@ -259,21 +260,33 @@ def duplicate(root,destination,restore=False):
     return dict(result, files=len(entries),manifest_sha256=ledger.sha(ledger.encode(entries).encode()))
 
 
-def git_only(root):
-    """Preserve anonymous Git in a dedicated vault. No REST token or activation."""
+def git_only(root, *, history_archive=None):
+    """Preserve anonymous Git in a dedicated vault; expanded plan is explicit."""
     ledger.require(not (root/"metadata").exists() and not (root/"rescue").exists())
+    plan = receipt = None
+    if history_archive is not None:
+        import recovery_plan
+        plan = recovery_plan.make_plan(history_archive)
+        receipt = recovery_plan.sealed_receipt(plan)
     try:
         baseline = history_targets.baseline(root)
     except (vaultgit.VaultError, OSError):
         baseline = []
     ids = history_targets.OLDER + history_targets.LATER + baseline
-    stats = vaultgit.capture(root, candidates=ids)
-    checked = vaultgit.verify(root)
+    options = {}
+    if plan is not None:
+        ledger.require(not baseline or set(baseline) == plan.baseline)
+        ids = list(plan.targets)
+        options["recovery_plan"] = receipt
+    stats = vaultgit.capture(root, candidates=ids, **options)
+    checked = vaultgit.verify(root, candidates=ids)
     ledger.require(checked["snapshot"] == stats["snapshot"])
+    if "recovery_plan" in checked:
+        stats["recovery_plan"] = checked["recovery_plan"]
     failures = []
     if not baseline:
         failures.append("baseline")
-    if stats["missing"]:
+    if stats["missing"] or checked["missing"] or stats.get("recovery_plan", {}).get("missing", 0):
         failures.append("unresolved")
     return dict(git=stats, verified=True, baseline_ids=len(baseline), failures=failures)
 
@@ -286,6 +299,9 @@ def main():
     for name in ("git-only","sync","verify","rebuild","search","backup","restore","restore-git","report","related"):
         p=commands.add_parser(name)
         p.add_argument("--root",type=Path,required=True)
+        if name=="git-only":
+            p.add_argument("--history-archive",type=Path,
+                           help="trusted local archive checkout with the complete public history ref")
         if name=="sync":
             p.add_argument("--requests",type=int,default=750)
             p.add_argument("--max-mib",type=int,default=65536)
@@ -302,7 +318,7 @@ def main():
     root=secure(args.root)
     with lock(root):
         if args.action=="git-only":
-            result=git_only(root)
+            result=git_only(root,history_archive=args.history_archive)
         elif args.action=="sync":
             result=sync(root,token,args.requests,args.max_mib)
         elif args.action in ("verify","rebuild"):

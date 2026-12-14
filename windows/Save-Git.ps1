@@ -1,6 +1,6 @@
 #requires -Version 5.1
 [CmdletBinding()]
-param([switch]$Save, [switch]$Check)
+param([switch]$Save, [switch]$Check, [switch]$FullHistory)
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\Common.ps1"
@@ -54,7 +54,7 @@ function Get-PortableGitPlan([string]$Repo) {
     }
 }
 
-function Invoke-PortableGitCapture($Plan) {
+function Invoke-PortableGitCapture($Plan, [switch]$FullHistory) {
     # The only branch that may create a vault or transfer Git objects.
     if (!(Test-Path -LiteralPath $Plan.Target)) {
         [void][IO.Directory]::CreateDirectory($Plan.Target, (New-ArchiveAcl))
@@ -63,14 +63,17 @@ function Invoke-PortableGitCapture($Plan) {
     $prior = $env:PATH
     try {
         $env:PATH = [IO.Path]::GetDirectoryName($Plan.Git) + ';' + $env:SystemRoot + '\System32'
-        & $Plan.Python -E -s -S -B -X utf8 "$($Plan.Repo)\archive.py" git-only --root $Plan.Target
+        $extra = @()
+        if ($FullHistory) { $extra = @('--history-archive', $Plan.Repo) }
+        & $Plan.Python -E -s -S -B -X utf8 "$($Plan.Repo)\archive.py" git-only --root $Plan.Target @extra
         if ($LASTEXITCODE -ne 0) { throw 'Incomplete Git capture. Preserve existing files and retry.' }
         Write-Output "Verified private Git archive: $($Plan.Target)"
     } finally { $env:PATH = $prior }
 }
 
-function Invoke-PortableGitCommand([string]$Repo, [switch]$Save, [switch]$Check) {
+function Invoke-PortableGitCommand([string]$Repo, [switch]$Save, [switch]$Check, [switch]$FullHistory) {
     if ($Save -and $Check) { throw 'Choose either -Check or -Save, not both.' }
+    if ($FullHistory -and !$Save) { throw '-FullHistory requires explicit -Save.' }
     if (!$Save -and !$Check) {
         Write-Output 'Preview only. Use -Check for readiness or -Save for a local Git archive. No scheduled task or token required.'
         return
@@ -88,7 +91,7 @@ function Invoke-PortableGitCommand([string]$Repo, [switch]$Save, [switch]$Check)
         } | ConvertTo-Json -Compress
         return
     }
-    Invoke-PortableGitCapture $plan
+    Invoke-PortableGitCapture $plan -FullHistory:$FullHistory
 }
 
-Invoke-PortableGitCommand -Repo ([IO.Directory]::GetParent($PSScriptRoot).FullName) -Save:$Save -Check:$Check
+Invoke-PortableGitCommand -Repo ([IO.Directory]::GetParent($PSScriptRoot).FullName) -Save:$Save -Check:$Check -FullHistory:$FullHistory

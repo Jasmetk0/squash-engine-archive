@@ -224,11 +224,60 @@ def _write(path, content):
         os.fsync(file.fileno())
 
 
+def _target_digest(targets):
+    return hashlib.sha256("".join(sorted(targets)).encode("ascii")).hexdigest()
+
+
+def _validate_recovery_plan(plan):
+    # This is stored inside the existing hash-chained manifest. It is not a
+    # signature or an independent claim about unobserved source history.
+    _check(isinstance(plan, dict) and set(plan) == {
+        "schema", "history_root", "history_tip", "history_snapshots",
+        "baseline_ids", "baseline_sha256", "target_digest", "targets"})
+    _check(type(plan["schema"]) is int and plan["schema"] == 1)
+    cuts, ids = plan["history_snapshots"], plan["targets"]
+    _check(isinstance(cuts, list) and 1 <= len(cuts) <= 2048
+           and isinstance(ids, list) and 1 <= len(ids) <= 500000)
+    _check(all(isinstance(oid, str) and re.fullmatch(r"[a-f0-9]{40}", oid)
+               and oid != "0"*40 for oid in (*cuts, *ids)))
+    _check(len(cuts) == len(set(cuts)) and ids == sorted(set(ids)))
+    _check(cuts[0] == plan["history_root"] and cuts[-1] == plan["history_tip"])
+    _check(type(plan["baseline_ids"]) is int and 0 < plan["baseline_ids"] <= len(ids)
+           and isinstance(plan["baseline_sha256"], str)
+           and re.fullmatch(r"[a-f0-9]{64}", plan["baseline_sha256"]))
+    _check(plan["target_digest"] == _target_digest(ids))
+
+
+def _plan_successor(old, new):
+    _check(old["history_root"] == new["history_root"]
+           and old["baseline_ids"] == new["baseline_ids"]
+           and old["baseline_sha256"] == new["baseline_sha256"]
+           and new["history_snapshots"][:len(old["history_snapshots"])] == old["history_snapshots"]
+           and set(old["targets"]) <= set(new["targets"]))
+
+
+def _saved_plan(entries):
+    return next((record["recovery_plan"] for _, record in reversed(entries)
+                 if "recovery_plan" in record), None)
+
+
+def _plan_coverage(entries, objects):
+    plan = _saved_plan(entries)
+    if plan is None:
+        return {}
+    missing = sum(objects.get(oid) != "commit" for oid in plan["targets"])
+    # Do not echo the full candidate inventory in command output.
+    return dict(recovery_plan=dict(history_root=plan["history_root"], history_tip=plan["history_tip"],
+                target_digest=plan["target_digest"], baseline_ids=plan["baseline_ids"],
+                candidates=len(plan["targets"]), missing=missing, coverage_complete=missing == 0))
+
+
 def _history(path):
     # Only an atomic directory rename commits a snapshot. Ignore abandoned
     # temporary directories after a power loss, never silently skip a record.
     entries = []
     previous = None
+    previous_plan = None
     anchor = path / "TIP"
     _check(not _link(anchor))
     tip = anchor.read_text("ascii") if anchor.exists() else None
@@ -245,6 +294,14 @@ def _history(path):
         _check(record["format"] == FORMAT and record["source"] == URL
                and record["previous"] == previous and record["sequence"] == index
                and record["head"] in record["refs"])
+        if "recovery_plan" in record:
+            plan = record["recovery_plan"]
+            _validate_recovery_plan(plan)
+            _check(record.get("target_digest") == plan["target_digest"]
+                   and set(record.get("unresolved", [])) <= set(plan["targets"]))
+            if previous_plan is not None:
+                _plan_successor(previous_plan, plan)
+            previous_plan = plan
         bundle = folder / "objects.bundle"
         if record["bundle"] is None:
             _check(not bundle.exists() and not _link(bundle))
@@ -378,9 +435,10 @@ def _recover(repo, targets, limit):
     return sorted(found - initial), sorted(set(targets) - found), requests
 
 
-def capture(root: Path, *, candidates=(), limit=32, include_baseline=False) -> dict:
+def capture(root: Path, *, candidates=(), limit=32, include_baseline=False, recovery_plan=None) -> dict:
     """Refresh anonymous public refs. Never push, checkout, or execute source."""
     if include_baseline:
+        _check(recovery_plan is None)
         from history_targets import baseline
         try:
             census = baseline(_private(Path(root) / "metadata"))
@@ -392,16 +450,28 @@ def capture(root: Path, *, candidates=(), limit=32, include_baseline=False) -> d
     targets = list(dict.fromkeys(candidates))
     _check(0 <= limit <= 100 and all(re.fullmatch(r"[0-9a-f]{40}", oid)
                                    and oid != "0"*40 for oid in targets))
-    fingerprint = hashlib.sha256("".join(sorted(targets)).encode("ascii")).hexdigest()
+    if recovery_plan is not None:
+        _validate_recovery_plan(recovery_plan)
+        _check(set(targets) == set(recovery_plan["targets"]))
     with _locked(root, create=True) as path, TemporaryDirectory(
             dir=path, prefix=".pending-") as work:
         entries = _history(path)
+        saved = _saved_plan(entries)
+        if saved is not None:
+            if recovery_plan is not None:
+                _plan_successor(saved, recovery_plan)
+            else:
+                # A subsequent legacy invocation must not discard known gaps
+                # or silently narrow the already sealed recovery target set.
+                targets = list(dict.fromkeys([*targets, *saved["targets"]]))
+        fingerprint = _target_digest(targets)
+        same_plan = recovery_plan is None or recovery_plan == saved
         repo = Path(work) / "fetch.git"
         repo.mkdir()
         refs, head = _advertised(repo)
         if entries:
             previous = entries[-1][1]
-            if (refs, head) == (previous["refs"], previous["head"]):
+            if same_plan and (refs, head) == (previous["refs"], previous["head"]):
                 if not targets:
                     return _summary(entries)
                 if (previous.get("target_digest") == fingerprint
@@ -421,7 +491,7 @@ def capture(root: Path, *, candidates=(), limit=32, include_baseline=False) -> d
         recovered, missing, requests = _recover(repo, targets, limit)
         coverage = dict(candidates=len(targets), recovered_now=len(recovered),
                         missing=len(missing), fetch_requests=requests) if targets else {}
-        if (entries and not recovered and previous.get("target_digest") == fingerprint
+        if (entries and same_plan and not recovered and previous.get("target_digest") == fingerprint
                 and previous.get("unresolved") == missing
                 and (refs, head) == (previous["refs"], previous["head"])):
             return dict(_summary(entries), **coverage)
@@ -442,6 +512,8 @@ def capture(root: Path, *, candidates=(), limit=32, include_baseline=False) -> d
             "target_digest": fingerprint,
             "recovered": recovered, "unresolved": missing,
         }
+        if recovery_plan is not None:
+            record["recovery_plan"] = recovery_plan
         # The candidate must work on its own with earlier sealed bundles.
         trial = Path(work) / "trial.git"
         trial.mkdir()
@@ -469,6 +541,7 @@ def verify(root: Path, *, candidates=None) -> dict:
         _check(entries)
         objects = _replay(Path(work), entries, restore=True)
         result = _summary(entries)
+        result.update(_plan_coverage(entries, objects))
         if candidates is not None:
             targets = set(candidates)
             result.update(candidates=len(targets),
@@ -486,8 +559,8 @@ def restore(root: Path, destination: Path) -> dict:
         with TemporaryDirectory(dir=destination.parent) as work:
             repo = Path(work) / "mirror.git"
             repo.mkdir(mode=0o700)
-            _replay(repo, entries, restore=True)
+            objects = _replay(repo, entries, restore=True)
             _check(not destination.exists() and not _link(destination))
             repo.rename(destination)
             _sync(destination.parent)
-        return _summary(entries)
+        return dict(_summary(entries), **_plan_coverage(entries, objects))
