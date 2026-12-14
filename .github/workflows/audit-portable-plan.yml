@@ -1,0 +1,30 @@
+name: Synthetic portable plan stack verification
+on:
+  push:
+    branches: [audit/portable-plan-v6]
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.repository == 'Jasmetk0/squash-engine-archive' && github.event.repository.private == false
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2022]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Run existing and new synthetic regression tests
+        shell: bash
+        run: |
+          python -B -m unittest discover -s tests -v
+      - name: Verify Windows entry point gates without activating storage
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          .\windows\Test-Setup.ps1
+          .\windows\Test-Urgent.ps1
+          .\windows\Test-ManualMetadata.ps1
