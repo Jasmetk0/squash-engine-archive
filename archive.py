@@ -51,11 +51,17 @@ Assert-ArchiveVolume $drive.DriveType $drive.DriveFormat $state
                        env={**os.environ,"SEA_TARGET":str(p),"SEA_COMMON":str(common.resolve())})
     else:
         ledger.require(p.stat().st_uid==os.getuid() and not p.stat().st_mode & 0o077)
-        for folder,dirs,files in os.walk(p):
-            for name in dirs+files:
-                item=Path(folder)/name
-                ledger.require(not rescue._linked(item) and item.stat().st_uid==os.getuid()
-                               and not item.stat().st_mode&0o077)
+    def failed(error):
+        raise ValueError("unreadable private tree") from None
+    for folder,dirs,files in os.walk(p,onerror=failed,followlinks=False):
+        for name in dirs+files:
+            item=Path(folder)/name
+            info=item.lstat()
+            ledger.require(not rescue._linked(item) and
+                           (stat.S_ISDIR(info.st_mode) or
+                            (stat.S_ISREG(info.st_mode) and info.st_nlink==1)))
+            if os.name!="nt":
+                ledger.require(info.st_uid==os.getuid() and not info.st_mode&0o077)
     return p
 
 
@@ -175,7 +181,7 @@ def inventory(root):
             ledger.require(not rescue._linked(p))
             if p.is_dir():
                 continue
-            ledger.require(stat.S_ISREG(p.stat().st_mode))
+            ledger.require(stat.S_ISREG(p.lstat().st_mode) and p.lstat().st_nlink==1)
             rel=p.relative_to(root)
             if (p.name in (".vault.lock","retry-after","replay.tmp") or
                     p.name.startswith("index.sqlite") or any(t.startswith(".pending-") for t in rel.parts)):
@@ -189,7 +195,7 @@ def duplicate(root,destination,restore=False):
     destination=Path(destination).absolute()
     parent=secure(destination.parent)
     target=parent/destination.name
-    ledger.require(not target.is_relative_to(root) and not os.path.lexists(target))
+    ledger.require(not target.is_relative_to(root) and not root.is_relative_to(target) and not os.path.lexists(target))
     entries=inventory(root)
     ledger.require(bool(entries))
     if restore:
@@ -210,6 +216,14 @@ def duplicate(root,destination,restore=False):
         result=verify(stage,True)
         if not restore:
             ledger.atomic(stage/"CHECKSUMS.json",ledger.encode(entries).encode())
+        # Direct library callers need the same private modes as CLI users,
+        # independent of their umask and intermediate mkdir parents.
+        if os.name!="nt":
+            for folder,dirs,files in os.walk(stage):
+                for name in dirs:
+                    (Path(folder)/name).chmod(0o700)
+                for name in files:
+                    (Path(folder)/name).chmod(0o600)
         if os.name=="nt":
             # Use explicit ACLs even after a same-volume directory rename.
             common=Path(__file__).with_name("Common.ps1")
@@ -226,12 +240,31 @@ def duplicate(root,destination,restore=False):
     return dict(result, files=len(entries),manifest_sha256=ledger.sha(ledger.encode(entries).encode()))
 
 
+def git_only(root):
+    """Preserve anonymous Git in a dedicated vault. No REST token or activation."""
+    ledger.require(not (root/"metadata").exists() and not (root/"rescue").exists())
+    try:
+        baseline = history_targets.baseline(root)
+    except (vaultgit.VaultError, OSError):
+        baseline = []
+    ids = history_targets.OLDER + history_targets.LATER + baseline
+    stats = vaultgit.capture(root, candidates=ids)
+    checked = vaultgit.verify(root)
+    ledger.require(checked["snapshot"] == stats["snapshot"])
+    failures = []
+    if not baseline:
+        failures.append("baseline")
+    if stats["missing"]:
+        failures.append("unresolved")
+    return dict(git=stats, verified=True, baseline_ids=len(baseline), failures=failures)
+
+
 def main():
     os.umask(0o077)
     token=os.environ.pop("SEA_TOKEN",None)
     parser=argparse.ArgumentParser(description=__doc__)
     commands=parser.add_subparsers(dest="action",required=True)
-    for name in ("sync","verify","rebuild","search","backup","restore","restore-git","report","related"):
+    for name in ("git-only","sync","verify","rebuild","search","backup","restore","restore-git","report","related"):
         p=commands.add_parser(name)
         p.add_argument("--root",type=Path,required=True)
         if name=="sync":
@@ -249,7 +282,9 @@ def main():
     args=parser.parse_args()
     root=secure(args.root)
     with lock(root):
-        if args.action=="sync":
+        if args.action=="git-only":
+            result=git_only(root)
+        elif args.action=="sync":
             result=sync(root,token,args.requests,args.max_mib)
         elif args.action in ("verify","rebuild"):
             result=verify(root,args.action=="rebuild")

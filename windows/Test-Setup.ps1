@@ -36,11 +36,21 @@ $badAcl = New-ArchiveAcl
 $badAcl.SetAccessRuleProtection($false, $false)
 Assert-Rejected { Assert-ArchiveAcl $badAcl }
 
+$owner = [Security.Principal.WindowsIdentity]::GetCurrent().User
+$fileAcl = [Security.AccessControl.FileSecurity]::new()
+$fileAcl.SetOwner($owner)
+$fileAcl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($owner, 'FullControl', 'Allow'))
+Assert-ArchiveFileRules $fileAcl
+$broader = [Security.Principal.SecurityIdentifier]::new('S-1-1-0')
+$fileAcl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($broader, 'Read', 'Allow'))
+Assert-Rejected { Assert-ArchiveFileRules $fileAcl }
+Assert-Rejected { Assert-ArchiveProgram 'C:\Git;untrusted\git.exe' 'git.exe' }
+Assert-Rejected { Assert-ArchiveProgram 'C:\Python\cmd.exe' 'python.exe' }
 $sync = New-ArchiveProcess $sample 'C:\Python\python.exe' 'C:\Git\git.exe' sync $true
 $anon = New-ArchiveProcess $sample 'C:\Python\python.exe' 'C:\Git\git.exe' sync $false
 $verify = New-ArchiveProcess $sample 'C:\Python\python.exe' 'C:\Git\git.exe' verify $false
-if ($sync.Arguments -notlike '*sync --root "*\vault" --requests 750 --max-mib 1024' -or
-    $anon.Arguments -notlike '*--requests 45 --max-mib 1024' -or $verify.Arguments -notlike '*verify --root "*\vault"' -or
+if ($sync.Arguments -notlike '*sync --root "*\vault" --requests 750 --max-mib 65536' -or
+    $anon.Arguments -notlike '*--requests 45 --max-mib 65536' -or $verify.Arguments -notlike '*verify --root "*\vault"' -or
     $sync.UseShellExecute -or !$sync.RedirectStandardOutput -or !$sync.RedirectStandardError -or
     $sync.EnvironmentVariables.ContainsKey('SEA_TOKEN') -or $sync.EnvironmentVariables.ContainsKey('GITHUB_TOKEN')) {
     throw 'Unsafe collector command or environment.'
@@ -72,3 +82,6 @@ try {
     if ($code -ne 0 -or $mock.EnvironmentVariables.ContainsKey('SEA_TOKEN')) { throw 'DPAPI handoff failed.' }
 } finally { [IO.Directory]::Delete($tmp, $true) }
 Write-Output 'PASS Windows offline setup checks (no activation, no archive sync).'
+
+$preview = & "$PSScriptRoot\Save-Git.ps1"
+if ($preview -notlike 'Preview only.*') { throw 'Expected a non-activating preview.' }

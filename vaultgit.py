@@ -82,9 +82,10 @@ def _link(path):
 
 def _private(path):
     path = Path(path).absolute()
-    _check(not _link(path))
+    _check(".." not in path.parts and not any(_link(p) for p in (path, *path.parents)))
     path = path.resolve()
-    _check(not any((p / ".git").exists() for p in (path, *path.parents)))
+    _check(not any(os.path.lexists(p / ".git") or ((p / "HEAD").exists() and (p / "objects").exists())
+                   for p in (path, *path.parents)))
     return path
 
 

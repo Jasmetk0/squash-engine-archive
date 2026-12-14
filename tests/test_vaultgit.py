@@ -96,6 +96,27 @@ class GitVaultTests(unittest.TestCase):
         with self.assertRaises(git.VaultError):
             git_trace.trace(self.origin, name, evidence=True)
 
+    def test_standalone_portable_backup_deleted_primary_and_restored(self):
+        import archive
+        import shutil
+        detached = self.commit("historical", self.one)
+        with patch("history_targets.baseline", return_value=[self.one]), \
+             patch("history_targets.OLDER", [detached]), patch("history_targets.LATER", []):
+            result = archive.git_only(self.root)
+            self.assertTrue(result["verified"])
+            self.assertFalse(result["failures"])
+            self.assertEqual(archive.git_only(self.root)["git"]["snapshots"], 1)
+        if os.name=="nt":
+            self.enterContext(patch.object(archive,"secure",side_effect=lambda p:p))
+        disk=self.root.parent/"second"
+        disk.mkdir(mode=0o700)
+        a=archive.duplicate(self.root,disk/"copy")
+        shutil.rmtree(self.root)
+        b=archive.duplicate(disk/"copy",disk/"restored",restore=True)
+        self.assertEqual(a["manifest_sha256"],b["manifest_sha256"])
+        git.restore(disk/"restored",self.destination)
+        self.assertEqual(git._git(self.destination,"cat-file","blob",detached+":file"),b"historical")
+
     def test_baseline_corruption_does_not_block_current_refs(self):
         cache = self.root / "metadata"
         cache.mkdir()
