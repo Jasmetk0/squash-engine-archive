@@ -294,7 +294,9 @@ def main():
         repo = Path(work)
         git(repo, 'init', '--bare', '--template=')
         now = datetime.now(timezone.utc)
-        for dataset in FILES:
+        # Fetch history last: a shallow attempts fetch can mark its history parent
+        # as a shallow boundary in the shared bare repository.
+        for dataset in (*[k for k in FILES if k != 'history'], 'history'):
             try:
                 ref = 'refs/heads/' + dataset
                 depth = HISTORY_DEPTH if dataset == 'history' else 2

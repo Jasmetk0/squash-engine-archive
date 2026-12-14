@@ -166,6 +166,45 @@ class Health(unittest.TestCase):
         self.assertEqual(result['issues'], {'linked_runs_identity_loss': 1,
                                              'linked_attempt_pairs_identity_loss': 1})
 
+    def test_git_attempt_link_to_prior_history_snapshot(self):
+        with tempfile.TemporaryDirectory() as work:
+            repo = Path(work)
+            h.git(repo, 'init', '--template=')
+            h.git(repo, 'config', 'core.autocrlf', 'false')
+
+            def commit(files):
+                for path in repo.iterdir():
+                    if path.name != '.git':
+                        path.unlink()
+                for name, value in files.items():
+                    (repo / name).write_bytes(value)
+                h.git(repo, 'add', '-A')
+                h.git(repo, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid',
+                      'commit', '-m', 'synthetic')
+                return h.git(repo, 'rev-parse', 'HEAD').decode().strip()
+
+            attempts, linked, latest = self.link_data(latest=True)
+            pin = commit(linked)
+            current = commit(latest)
+            h.git(repo, 'checkout', '--detach', pin)
+            meta = json.loads(attempts['metrics.json'])
+            meta['history'] = pin
+            attempt_sha = commit(snapshot('attempts', meta, {
+                'attempts.tsv': attempts['attempts.tsv'].decode('ascii')}))
+            report = {'history': {'sha': current}, 'attempts': {
+                'sha': attempt_sha, 'parent': pin, 'bootstrap': True}}
+            result = h.check_attempt_link(repo, report)
+            self.assertEqual(result['issues'], {})
+            self.assertEqual(result['observations']['history_snapshots_behind'], 1)
+            self.assertEqual(result['observations']['checked_depth'], 2)
+            self.assertEqual(result['observations']['latest_outstanding_pairs'], 1)
+            meta['history'] = 'f' * 40
+            invalid_sha = commit(snapshot('attempts', meta, {
+                'attempts.tsv': attempts['attempts.tsv'].decode('ascii')}))
+            report['attempts'].update(sha=invalid_sha, bootstrap=False)
+            result = h.check_attempt_link(repo, report)
+            self.assertEqual(result['issues'], {'history_link_outside_window': 1})
+
     def test_git_tree_only_and_manifest(self):
         with tempfile.TemporaryDirectory() as work:
             repo = Path(work)
