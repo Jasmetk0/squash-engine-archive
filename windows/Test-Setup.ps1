@@ -111,8 +111,10 @@ function Get-PortableGitPlan([string]$Repo) {
         Commit = $script:portableCommit; FreeGiB = 17; TargetExists = $false
     }
 }
-function Invoke-PortableGitCapture($Plan) {
+$script:portableFullHistory = $false
+function Invoke-PortableGitCapture($Plan, [switch]$FullHistory) {
     $script:portableCaptures++
+    $script:portableFullHistory = [bool]$FullHistory
     if ($Plan.Commit -ne $script:portableCommit) { throw 'Wrong plan.' }
     Write-Output 'Synthetic capture only.'
 }
@@ -135,4 +137,12 @@ if ($script:portableProbes -ne 3 -or $script:portableCaptures -ne 0) { throw 'Bl
 $script:portableBlocked = $false
 $null = Invoke-PortableGitCommand -Repo $sample -Save
 if ($script:portableProbes -ne 4 -or $script:portableCaptures -ne 1) { throw 'Explicit save did not use the same preflight.' }
+if ($script:portableFullHistory) { throw 'Legacy save unexpectedly opted into full history.' }
+Assert-Rejected { Invoke-PortableGitCommand -Repo $sample -FullHistory }
+Assert-Rejected { Invoke-PortableGitCommand -Repo $sample -Check -FullHistory }
+if ($script:portableProbes -ne 4 -or $script:portableCaptures -ne 1) { throw 'Full history without save attempted work.' }
+$null = Invoke-PortableGitCommand -Repo $sample -Save -FullHistory
+if ($script:portableProbes -ne 5 -or $script:portableCaptures -ne 2 -or !$script:portableFullHistory) {
+    throw 'Explicit full history did not use the preflight or propagate the mode.'
+}
 Write-Output 'PASS portable Git readiness and explicit save gates (synthetic only).'
