@@ -19,7 +19,7 @@ $root = Join-Path $env:LOCALAPPDATA 'SquashGitPortable'
 python -E -s -S -B archive.py verify --root $root
 ~~~
 
-Ověř výsledek verified, počet missing, neprázdné baseline_ids a prázdné failures. Ulož si otisk snapshot samostatně mimo archiv. Kontrola ověřuje všechny přítomné balíky. Sama nepotvrzuje, že ještě existují všechna dříve zveřejněná data. Příkaz s -Save můžeš později zopakovat. První spuštění vyžaduje internet, ověření hotové kopie funguje i bez něj. Git obsahuje původní jména, adresy a historický obsah. Balíky ani výpisy nikam nevkládej.
+V prvním výstupu po -Save ověř verified=true, git.missing=0, baseline_ids=20652 a prázdné failures. Samostatný offline příkaz verify znovu ověří všechny přítomné balíky i známé historické commity; požaduj verified=true, coverage_complete=true, baseline_ids=20652 a git.missing=0. Pokud chybí původní kontrolní soupis (například u starší zálohy), coverage_complete=false, i když integrita balíků prošla. Ulož si otisk git.snapshot samostatně mimo archiv. Ani úplné pokrytí známého soupisu nepotvrzuje existenci všech dříve zveřejněných dat. Příkaz s -Save můžeš později zopakovat. První spuštění vyžaduje internet, ověření hotové kopie funguje i bez něj. Git obsahuje původní jména, adresy a historický obsah. Balíky ani výpisy nikam nevkládej.
 
 ## Přenositelná záloha
 
@@ -31,7 +31,7 @@ python -E -s -S -B archive.py restore --root E:\SeaPrivate\backup-001 --destinat
 python -E -s -S -B archive.py restore-git --root E:\SeaPrivate\check-001 --destination E:\SeaPrivate\mirror-001.git
 ~~~
 
-Porovnej manifest_sha256 první dvojice a snapshot se zdrojem. Přenosná jednotka je **celá složka backup-001** včetně CHECKSUMS.json a všech navazujících balíků. Přenos samotného posledního souboru objects.bundle může vynechat nezbytné předchůdce. Záloha neobsahuje přístupové údaje plánovače. Ulož ji vždy na šifrovaný disk, její obsah není sám o sobě zašifrovaný. Druhá složka na jednom zařízení nepokrývá selhání zařízení.
+Porovnej manifest_sha256 první dvojice a snapshot se zdrojem. Přenosná jednotka je **celá složka backup-001** včetně CHECKSUMS.json, kontrolního soupisu baseline-20652.tsv (pokud byl získán) a všech navazujících balíků. Po obnově ověř coverage_complete a git.missing; u neúplné zálohy zachovej dosažený stav a mezery eviduj. Přenos samotného posledního souboru objects.bundle může vynechat nezbytné předchůdce. Záloha neobsahuje přístupové údaje plánovače. Ulož ji vždy na šifrovaný disk, její obsah není sám o sobě zašifrovaný. Druhá složka na jednom zařízení nepokrývá selhání zařízení.
 
 ## Pravidelný režim
 
