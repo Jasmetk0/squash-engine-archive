@@ -29,7 +29,7 @@ def valid_measurement_unit(metric, unit):
     return unit in ("s","ms","bytes","KiB","MiB","GiB")
 
 
-def statistics(root,stats):
+def statistics(root,stats,*,legacy_catalog=False):
     start=date.fromisoformat(stats["first"])
     counts=Counter()
     active=0
@@ -54,21 +54,27 @@ def statistics(root,stats):
     require(counts["issues_created"]==stats["timeline"]["issues"])
     require(counts["prs_merged"]==stats["timeline"]["merged"])
     catalog={}
-    for row in tab(root,"reports.tsv"):
-        key=row["blob_sha"]
-        require(key not in catalog and re.fullmatch("[0-9a-f]{40}",key))
-        require(re.fullmatch("[0-9a-f]{40}",row["commit_sha"]))
-        require(row["status"] in ("binary","indexed","unparsed","over_limit"))
-        require(row["format"] in ("json","md","jsonl"))
-        require(all(row[k].isdecimal() for k in ("bytes","measurements","invalid","committer_unix")))
-        catalog[key]=row
-    require(len(catalog)==stats["benchmark"]["candidate_blobs"])
+    if legacy_catalog:
+        require(not (root/"reports.tsv").exists())
+    else:
+        for row in tab(root,"reports.tsv"):
+            key=row["blob_sha"]
+            require(key not in catalog and re.fullmatch("[0-9a-f]{40}",key))
+            require(re.fullmatch("[0-9a-f]{40}",row["commit_sha"]))
+            require(row["status"] in ("binary","indexed","unparsed","over_limit"))
+            require(row["format"] in ("json","md","jsonl"))
+            require(all(row[k].isdecimal() for k in ("bytes","measurements","invalid","committer_unix")))
+            catalog[key]=row
+        require(len(catalog)==stats["benchmark"]["candidate_blobs"])
     used=Counter()
     location=set()
     for row in tab(root,"benchmarks.tsv"):
         blob=row["blob_sha"]
-        item=catalog[blob]
-        require(item["commit_sha"]==row["commit_sha"] and row["committer_unix"]==item["committer_unix"])
+        require(re.fullmatch("[0-9a-f]{40}",blob) and re.fullmatch("[0-9a-f]{40}",row["commit_sha"]))
+        require(row["committer_unix"].isdecimal())
+        if not legacy_catalog:
+            item=catalog[blob]
+            require(item["commit_sha"]==row["commit_sha"] and row["committer_unix"]==item["committer_unix"])
         require(row["operation"] in b.OPS or row["operation"] in ("read","unspecified"))
         require(valid_measurement_unit(row["metric"], row["unit"]))
         require(re.fullmatch("[a-z0-9_]{1,48}",row["metric"]))
@@ -78,9 +84,10 @@ def statistics(root,stats):
         require(key not in location and min(key[1:])>0)
         location.add(key)
         used[blob]+=1
-    require(all(used[k]==int(item["measurements"]) for k,item in catalog.items()))
+    if not legacy_catalog:
+        require(all(used[k]==int(item["measurements"]) for k,item in catalog.items()))
     require(len(location)==stats["benchmark"]["measurements"] and len(used)==stats["benchmark"]["blobs_with_metrics"])
-    return dict(days=days,active_days=active,measurements=len(location),reports=len(catalog))
+    return dict(days=days,active_days=active,measurements=len(location),reports=None if legacy_catalog else len(catalog))
 
 
 def check(root,mode):
