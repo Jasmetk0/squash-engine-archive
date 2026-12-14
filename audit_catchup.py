@@ -77,6 +77,94 @@ def sample(client, original, historical):
     return recent, seen, holes, totals
 
 
+
+class Interrupted:
+    """Inject exactly one transient failure before a real third list-page request."""
+    def __init__(self, client):
+        self.client = client
+        self.pages = 0
+        self.injected = 0
+
+    def __getattr__(self, name):
+        return getattr(self.client, name)
+
+    def get(self, path, **params):
+        if path == census.BASE + "/actions/runs":
+            self.pages += 1
+            if self.pages == 3:
+                self.injected += 1
+                raise census.Gap(503)
+        return self.client.get(path, **params)
+
+
+def resume(home, token):
+    prior = load_baseline(home)
+    original, _, _ = runindex._load(prior)
+    probe = census.Client(token)
+    probe.limit = 8
+    timeline.verify_source(probe)
+
+    def read(page):
+        obj, _ = probe.get(census.BASE + "/actions/runs", page=page, per_page=100)
+        return census.number(obj["total_count"]), [runindex._project(raw)[0]
+                                                  for raw in obj["workflow_runs"]]
+
+    total, recent = read(1)
+    last = (total + 99) // 100
+    assert last >= 12
+    start_page = last - 1
+    holes = set()
+    for page in (start_page, start_page - 4):
+        _, keys = read(page)
+        candidates = [k for k in keys[25:75] if k in original and k not in holes]
+        assert candidates, "historical sample has no retained middle-page candidate"
+        holes.add(candidates[len(candidates)//2])
+    seed = home / "interrupted-seed.tsv"
+    with seed.open("x", encoding="ascii", newline="\n") as f:
+        f.write(f"#runs-v1\t{start_page}\t{total}\n{runindex.HEADER}\n")
+        for key in sorted(original.keys() - holes, key=int):
+            f.write("\t".join(original[key]) + "\n")
+    first = census.Client(token)
+    first.limit = 16
+    interrupted = Interrupted(first)
+    partial = home / "partial.tsv"
+    started = time.monotonic()
+    one = runindex.collect(interrupted, seed, partial, pages=8)
+    partial_rows, cursor, _ = runindex._load(partial)
+    assert interrupted.injected == 1 and one["failures"] == 1 and one["error_code"] == 503
+    assert 0 < cursor < last and cursor == one["next_page"]
+    assert original.keys() - holes <= partial_rows.keys()
+    assert holes - partial_rows.keys(), "interruption must leave a real hole"
+    second = census.Client(token)
+    second.limit = 20
+    output = home / "resumed.tsv"
+    two = runindex.collect(second, partial, output, pages=12)
+    restored, final_cursor, _ = runindex._load(output)
+    regression = sum(runindex._version(restored[k]) < runindex._version(original[k])
+                     for k in original.keys() & restored.keys())
+    result = dict(mode="resume", original=len(original),
+                  original_retained=len(original.keys() & restored.keys()),
+                  missing_original=len(original.keys() - restored.keys()),
+                  deliberately_removed=len(holes),
+                  holes_recovered_before_resume=len(holes & partial_rows.keys()),
+                  holes_recovered=len(holes & restored.keys()),
+                  partial_retained=len(partial_rows.keys() & restored.keys()),
+                  partial_rows=len(partial_rows), first_cursor=cursor, final_cursor=final_cursor,
+                  injected_failures=interrupted.injected, injected_http_status=503,
+                  resumed_failures=two["failures"], recent_sample_missing=len(set(recent)-restored.keys()),
+                  new_distinct=len(restored.keys()-original.keys()), version_regressions=regression,
+                  probe_requests=probe.requests, probe_response_bytes=probe.response_bytes,
+                  sync_requests=first.requests+second.requests,
+                  sync_response_bytes=first.response_bytes+second.response_bytes,
+                  sync_elapsed_s=round(time.monotonic()-started,3),
+                  first=one, second=two)
+    print("CATCHUP_RESULT " + json.dumps(result, sort_keys=True), flush=True)
+    assert not (original.keys()-restored.keys()) and not regression
+    assert not (partial_rows.keys()-restored.keys()) and not two["failures"]
+    assert holes <= restored.keys() and not (set(recent)-restored.keys())
+    return result
+
+
 def run(mode, home, token):
     prior = load_baseline(home)
     original, _, total = runindex._load(prior)
@@ -94,7 +182,7 @@ def run(mode, home, token):
                 f.write("\t".join(original[key]) + "\n")
     client = census.Client(token)
     client.limit = 525 if mode == "full" else 60
-    client.deadline = time.monotonic() + (720 if mode == "full" else 240)
+    client.deadline = time.monotonic() + (3600 if mode == "full" else 240)
     out = home / "recovered.tsv"
     start = time.monotonic()
     if mode == "full":
@@ -129,10 +217,13 @@ def run(mode, home, token):
 
 if __name__ == "__main__":
     try:
-        assert sys.argv[1:] in (["incremental"], ["full"])
+        assert sys.argv[1:] in (["incremental"], ["full"], ["resume"])
         token = os.environ.pop("GITHUB_TOKEN")
         with tempfile.TemporaryDirectory() as work:
-            run(sys.argv[1], Path(work), token)
+            if sys.argv[1] == "resume":
+                resume(Path(work), token)
+            else:
+                run(sys.argv[1], Path(work), token)
     except Exception as exc:
         # Never emit response bodies, row content, environment, paths or credentials.
         import traceback
