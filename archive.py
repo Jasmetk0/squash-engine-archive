@@ -162,7 +162,18 @@ def verify(root, replace=False):
     if (root/"metadata").is_dir():
         data.update(ledger.rebuild(root,replace))
     if (root/"git").is_dir():
-        data["git"]=vaultgit.verify(root)
+        if not (root/"metadata").is_dir() and not (root/"rescue").is_dir():
+            # Portable verification must prove coverage offline, not merely
+            # integrity of the bundles that happened to be saved.
+            cache=root/"baseline-20652.tsv"
+            baseline=history_targets.baseline(root,offline=True) if os.path.lexists(cache) else []
+            ids=history_targets.OLDER+history_targets.LATER+baseline
+            data["git"]=vaultgit.verify(root,candidates=ids)
+            data["baseline_ids"]=len(baseline)
+            data["verified"]=True
+            data["coverage_complete"]=bool(baseline) and data["git"]["missing"]==0
+        else:
+            data["git"]=vaultgit.verify(root)
     if (root/"rescue").is_dir():
         data["rescue"]=rescue.verify(root)
     ledger.require(bool(data))
@@ -176,6 +187,14 @@ def checksum(p):
 
 def inventory(root):
     entries={}
+    # The standalone collector puts the pinned historical census at the
+    # vault root, unlike the regular collector's metadata directory.
+    baseline=root/"baseline-20652.tsv"
+    if os.path.lexists(baseline):
+        info=baseline.lstat()
+        ledger.require(not rescue._linked(baseline) and
+                       stat.S_ISREG(info.st_mode) and info.st_nlink==1)
+        entries[baseline.name]=checksum(baseline)
     for name in ("metadata","git","rescue"):
         for p in (root/name).rglob("*"):
             ledger.require(not rescue._linked(p))
