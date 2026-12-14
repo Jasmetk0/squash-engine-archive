@@ -22,3 +22,9 @@
 - Úplný průchod dostupných Actions, denní řada a veřejná rekonstrukce diskusí proběhly. Dál sleduj chybějící či pozdě zveřejněné položky podle samostatných snímků.
 - Rozšiřuj čtečky dalších ověřených reportů podle katalogu. Nepřeváděj neurčené jednotky a nedopočítávej měření z procent bez původního základu.
 - Po schválené aktivaci odděleně ověř první stažení, součet originálů, obnovu obsahu ze zahashované kopie, historii jednotlivých pokusů a reálnou velikost záloh. Wiki a obsah projektů zůstávají otevřené.
+
+## Po třetí etapě
+
+1. Po integraci ověř první skutečné plánované běhy v archivu a návaznost všech čtyř větví. Sleduj neuzavřené mezery a dobu od posledního ověřeného snímku.
+2. Jen po souhlasu vlastníka zapni chráněný [místní sběr](../windows/PHASE3.md). Změř objem po prvním cyklu, ověř druhý fyzický disk a obnovu bez sítě. Převzetí už stažené nouzové sady řeš samostatně podle otisků.
+3. Vyhodnoť skutečnou rychlost vyřizování front, dostupnost logů a mezeru mezi příchodem a zpracováním. Ověř dlouhodobý růst a doplň další veřejně doložené odkazy při změnách historie. Git LFS a externí obsah zůstávají oddělené.

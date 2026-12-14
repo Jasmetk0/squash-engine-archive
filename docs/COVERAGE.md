@@ -2,6 +2,18 @@
 
 Měření z 13. prosince 2026 jsou výchozí kontrolní body. Aktuální hodnoty jsou ve [snímcích](https://github.com/Jasmetk0/squash-engine-archive/tree/history). U konkrétního commitu čti vždy společně metrics.json, census.json a SHA256SUMS. Lokální archiv na počítači vlastníka není aktivován. Ve sloupci originálů je proto nula, i pokud se při testu podařilo obsah obnovit.
 
+## Etapa 3 · obnova 13. prosince 2026
+
+| Oblast | Důkaz o dočasném získání | Trvale uložené originály a nezávislé zálohy |
+| --- | --- | --- |
+| [První zkouška Git](https://github.com/Jasmetk0/squash-engine-archive/actions/runs/49171363154) | 4 722 referencí, 21 106 commitů, 152 487 objektů, 59 594 266 B v balíku. Přímý přenos 382 dodatečných commitů jednou žádostí. | 0 potvrzených B, žádný trvalý disk. |
+| [Úplná zkouška s kopií a obnovou](https://github.com/Jasmetk0/squash-engine-archive/actions/runs/49171886381) | 4 723 referencí, 21 123 commitů, 94 133 stromů, 37 292 blobů. Celkem 152 548 objektů, balík 59 935 639 B. Po odstranění pracovního originálu souhlasí záložní manifest. | 0 potvrzených B. Druhá pracovní složka na jednom dočasném stroji nepředstavuje nezávislé úložiště. |
+| Srovnání obnovy | Obnoveno 20 652/20 652 původních SHA, 382/382 dříve chybějících a 50/50 pozdějších. Celkem 21 084/21 084, včetně 397 dodatečně získaných nad rámec aktuálně staženého grafu. Zbytek grafu tvoří 39 dalších commitů. | Žádná známá mezera v této konkrétní množině. Rozsah dříve nedokumentovaných a nedostupných revizí je neznámý. |
+| Soubory a integrita | Úplný Git fsck po obnově. Z 432 cílených revizí přečteno 421 různých kořenových stromů a po jednom souboru z každé revize, ve vzorku tři různé bloby. | Nepotvrzuje obsah LFS, externích submodulů ani samostatných příloh. |
+| Původní metadata, logy a artefakty | Rozšířené odvození pokusů, kroků a vazeb, obnovení fronty a adaptivní rozpočet ověřují syntetické testy. Dosavadní číselné indexy se nemění. | Počet potvrzených trvale uložených originálů 0, záloh 0. Dostupnost každého logu a redigovaných úprav není doložená. |
+
+Obě zkoušky proběhly v různých časech, jejich počty se nesčítají. [Metoda a lokální dotazy](PRESERVATION.md) · [Původní odpovědi](ORIGINS3.md) · [Windows](../windows/PHASE3.md)
+
 ## Etapa 2 · ověřené průchody 13. prosince 2026
 
 Rozlišujeme indexované identity, obnovené dočasné kopie a trvale uchované originály. Veřejné větve obsahují bezpečně omezené projekce. Na počítači vlastníka nebylo nic aktivováno, počet potvrzených soukromých originálů je 0 a objem 0 B. Konkrétní časy jsou v UTC. U každé položky platí její vlastní snímek.

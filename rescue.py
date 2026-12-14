@@ -14,11 +14,29 @@ import os
 from pathlib import Path
 import re
 import stat
+import shutil
 import tempfile
 import time
 from http.client import HTTPException
 from urllib.error import HTTPError
 from zipfile import is_zipfile
+
+
+MIB = 1024 ** 2
+MAX_MIB = 65536
+
+
+def _available(root):
+    free = shutil.disk_usage(root).free
+    reserve = max(2048 * MIB, min(8192 * MIB, free // 10))
+    return max(0, free - reserve)
+
+
+def capacity_mib(root, ceiling=MAX_MIB):
+    """Effective binary allowance. The caller budgets metadata and Git separately."""
+    if type(ceiling) is not int or not 0 <= ceiling <= MAX_MIB:
+        raise ValueError("invalid ceiling")
+    return min(ceiling, _available(root) // MIB)
 
 
 def _check(condition):
@@ -73,6 +91,7 @@ class _Store:
         self.head = self.home / "HEAD"
         self.tasks = {}
         self.phase = 0
+        self.receipt = 0
         self.seq = 0
         self.previous = ""
         for folder in (self.home, self.objects, self.journal):
@@ -92,6 +111,8 @@ class _Store:
             meta = json.loads(lines[0])
             _check(meta["parent"] == self.previous and meta["phase"] in range(4))
             self.phase = meta["phase"]
+            self.receipt = meta.get("receipt", 0)
+            _check(type(self.receipt) is int and self.receipt >= 0)
             for line in lines[1:]:
                 item = json.loads(line)
                 self.tasks[item["key"]] = item
@@ -102,7 +123,8 @@ class _Store:
             _write(self.head, self.previous.encode("ascii"))
 
     def commit(self, rows=()):
-        meta = {"parent": self.previous, "phase": self.phase, "time_ns": time.time_ns()}
+        meta = {"parent": self.previous, "phase": self.phase, "time_ns": time.time_ns(),
+                "receipt": self.receipt}
         lines = (json.dumps(row, sort_keys=True) + "\n" for row in (meta, *rows))
         data = gzip.compress("".join(lines).encode(), mtime=0)
         digest = _hash(data)
@@ -117,22 +139,39 @@ class _Store:
 
     def summary(self, *, check=False):
         counts = dict(artifacts_seen=0, logs_seen=0, artifacts_saved=0, logs_saved=0,
-                      expired=0, pending=0, deferred=0, failures=0)
+                      expired=0, pending=0, deferred=0, failures=0,
+                      artifacts_unavailable=0, logs_unavailable=0,
+                      artifacts_open_bytes=0, artifacts_expired_bytes=0,
+                      artifacts_saved_bytes=0, logs_saved_bytes=0,
+                      artifacts_with_remote_digest=0, largest_open_bytes=0)
+        earliest = None
         sizes = {}
         for task in self.tasks.values():
             kind = "logs" if task["attempt"] else "artifacts"
             counts[kind + "_seen"] += 1
             state = task["state"]
+            if not task["attempt"] and state not in {"saved", "expired"}:
+                counts["artifacts_open_bytes"] += task["estimate"]
+                counts["largest_open_bytes"] = max(counts["largest_open_bytes"], task["estimate"])
+                if (re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z", task["order"])
+                        and (earliest is None or task["order"] < earliest)):
+                    earliest = task["order"]
             if state == "saved":
                 counts[kind + "_saved"] += 1
                 digest, size = task["sha256"], task["size"]
+                counts[kind + "_saved_bytes"] += size
+                if not task["attempt"] and task["claim"]:
+                    counts["artifacts_with_remote_digest"] += 1
                 _check(re.fullmatch("[0-9a-f]{64}", digest))
                 _check(not task["claim"] or digest == task["claim"])
                 _check(sizes.setdefault(digest, size) == size)
             elif state == "expired":
                 counts["expired"] += 1
+                counts["artifacts_expired_bytes"] += task["estimate"]
             elif state == "failed":
                 counts["failures"] += 1
+                if task.get("error") in {"http_404", "http_410"}:
+                    counts[kind + "_unavailable"] += 1
             else:
                 _check(state in {"queued", "deferred"})
                 counts["pending"] += 1
@@ -149,7 +188,7 @@ class _Store:
                     _check_blob(obj, obj.stat().st_size, obj.name)
                     counts["orphans"] += 1
             _check(self.seq > 0 or not counts["orphans"])
-        return dict(counts, objects=len(sizes), bytes=sum(sizes.values()))
+        return dict(counts, objects=len(sizes), bytes=sum(sizes.values()), next_expiry=earliest)
 
 
 def _candidates(data, logs):
@@ -166,6 +205,7 @@ def _candidates(data, logs):
                        claim="", estimate=0, tries=0)
     else:
         match = re.fullmatch(r"sha256:([a-fA-F0-9]{64})", data.get("digest") or "")
+        _check(not data.get("digest") or match)
         yield dict(key=f"artifacts/{ident}/zip", attempt=0,
                    state="expired" if data.get("expired") else "queued",
                    order=data.get("expires_at") or "9999",
@@ -175,9 +215,30 @@ def _candidates(data, logs):
 
 def _discover(store, api, logs):
     route, key = ("actions/runs", "workflow_runs") if logs else ("actions/artifacts", "artifacts")
+    records = api.pages(route, key=key, resume=True, max_pages=5)
+    _enqueue(store, ((logs, row) for row in records))
+
+
+def _cached(store, ledger):
+    """Reuse newly recorded pages, including interrupted requests and other lanes."""
+    target = ledger.seq
+    if store.receipt == target:
+        return
+    _check(store.receipt < target)
+    rows = ledger.db.execute("""
+        SELECT v.family, v.doc FROM observation o JOIN version v ON v.id=o.version
+         WHERE o.n>? AND o.n<=? AND v.family IN ('runs','artifacts')
+         ORDER BY o.n,o.pos""", (store.receipt, target))
+    _enqueue(store, ((family == "runs", json.loads(doc)) for family, doc in rows))
+    # Advance only after the corresponding immutable queue updates are durable.
+    store.receipt = target
+    store.commit()
+
+
+def _enqueue(store, records):
     batch = {}
     try:
-        for record in api.pages(route, key=key, resume=True, max_pages=5):
+        for logs, record in records:
             for task in _candidates(record, logs):
                 name = task["key"]
                 old = batch.get(name, store.tasks.get(name))
@@ -186,8 +247,11 @@ def _discover(store, api, logs):
                 elif not logs and old["state"] != "saved":
                     if (old["state"] == "expired") != (task["state"] == "expired"):
                         batch[name] = task
-                    elif (old["order"], old["claim"]) != (task["order"], task["claim"]):
-                        batch[name] = dict(old, order=task["order"], claim=task["claim"])
+                    elif any(old[field] != task[field] for field in ("order", "claim", "estimate")):
+                        batch[name] = dict(old, order=task["order"], claim=task["claim"],
+                                           estimate=task["estimate"])
+                elif not logs and task["claim"]:
+                    _check(task["claim"] == old["sha256"])
             if len(batch) >= 100:
                 store.commit(list(batch.values()))
                 batch.clear()
@@ -197,6 +261,10 @@ def _discover(store, api, logs):
 
 
 class _Gap(Exception):
+    pass
+
+
+class _NoSpace(Exception):
     pass
 
 
@@ -212,6 +280,7 @@ def _download(store, api, task, transfer):
             path = Path(out.name)
             digest = hashlib.sha256()
             size = 0
+            next_check = 0
             with api.open_binary("actions/" + task["key"]) as stream:
                 raw = getattr(stream, "headers", {}).get("Content-Length")
                 if raw is not None and not str(raw).isdecimal():
@@ -229,6 +298,11 @@ def _download(store, api, task, transfer):
                     amount = min(1024 * 1024, transfer["left"])
                     if expected is not None:
                         amount = min(amount, expected - size)
+                    if size >= next_check:
+                        if _available(store.home) < min(64 * MIB, transfer["left"],
+                                                         expected - size if expected else 64 * MIB):
+                            raise _NoSpace()
+                        next_check = size + 64 * MIB
                     chunk = stream.read(amount)
                     if not chunk:
                         break
@@ -238,6 +312,8 @@ def _download(store, api, task, transfer):
                     out.write(chunk)
             if expected is not None and size != expected:
                 raise _Gap("truncated")
+            if not task["attempt"] and task["estimate"] and size != task["estimate"]:
+                raise _Gap("size")
             sha = digest.hexdigest()
             if task["claim"] and task["claim"] != sha:
                 raise _Gap("digest")
@@ -265,14 +341,21 @@ def _try_one(store, api, task, transfer):
         if obj.exists() and not _linked(obj):
             size = obj.stat().st_size
             _check_blob(obj, size, task["claim"])
+            _check(task["attempt"] or not task["estimate"] or task["estimate"] == size)
             store.commit([dict(task, state="saved", sha256=task["claim"], size=size, error="", retry=0)])
             return True
     if task["estimate"] > transfer["left"]:
         if task["state"] == "queued":
             store.commit([dict(task, state="deferred")])
         return False
+    if max(task["estimate"], 1) > _available(store.home):
+        if task.get("error") != "space":
+            store.commit([dict(task, state="deferred", error="space")])
+        return False
     try:
         row = _download(store, api, task, transfer)
+    except _NoSpace:
+        row = dict(task, state="deferred", error="space")
     except _TooLarge as exc:
         row = dict(task, state="deferred", estimate=exc.args[0])
     except (OSError, HTTPException, _Gap) as exc:
@@ -286,6 +369,10 @@ def _try_one(store, api, task, transfer):
         else:
             reason = exc.args[0] if isinstance(exc, _Gap) else "transport"
         delay = min(86400, 60 * 2 ** min(tries, 11))
+        # A missing log is not proof of expiration. Keep it retryable without
+        # repeatedly spending the request budget on the same long-gone data.
+        if tries >= 3 and reason in {"http_404", "http_410"}:
+            delay = 7 * 86400
         row = dict(task, state="failed", tries=tries, error=reason, retry=int(time.time()) + delay)
     store.commit([row])
     if row.get("error") in {"http_401", "http_403", "http_429"}:
@@ -297,7 +384,8 @@ def _drain(store, api, transfer, first):
     now = time.time()
     ready = sorted((t for t in store.tasks.values()
                     if t["state"] in {"queued", "deferred", "failed"} and t.get("retry", 0) <= now),
-                   key=lambda t: (t["tries"], t["order"], t["key"]))
+                   key=lambda t: (t["tries"] if t["attempt"] else 0,
+                                  t["order"], t["state"] != "deferred", t["key"]))
     artifacts = iter(t for t in ready if not t["attempt"])
     logs = iter(t for t in ready if t["attempt"])
     if first:
@@ -325,7 +413,11 @@ def run(root: Path, api, limit_bytes: int) -> dict:
     if type(limit_bytes) is not int or limit_bytes < 0:
         raise ValueError("invalid transfer budget")
     store = _Store(root, write=True)
-    transfer = {"left": limit_bytes}
+    ledger = getattr(api, "store", None)
+    if ledger is not None and hasattr(ledger, "db") and hasattr(ledger, "seq"):
+        _cached(store, ledger)
+    allowance = min(limit_bytes, MAX_MIB * MIB, _available(root))
+    transfer = {"left": allowance}
     for _ in range(4):
         phase = store.phase
         store.phase = (phase + 1) % 4
@@ -335,7 +427,12 @@ def run(root: Path, api, limit_bytes: int) -> dict:
             _discover(store, api, logs=phase == 2)
         else:
             _drain(store, api, transfer, first=phase == 1)
-    return dict(store.summary(), transferred_bytes=limit_bytes - transfer["left"])
+    blocked = [t for t in store.tasks.values() if t["state"] not in {"saved", "expired"}
+               and t["estimate"] > allowance]
+    return dict(store.summary(), transferred_bytes=allowance - transfer["left"],
+                allowance_bytes=allowance, above_allowance=len(blocked),
+                space_deferred=sum(t["state"] == "deferred" and t.get("error") == "space"
+                                   for t in store.tasks.values()))
 
 
 def verify(root: Path) -> dict:

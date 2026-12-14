@@ -19,6 +19,8 @@ import edits
 import ledger
 import rescue
 import vaultgit
+import history_targets
+import origins3
 
 
 def secure(directory):
@@ -89,7 +91,8 @@ def check_components(root):
 def sync(root, token, requests, max_mib):
     check_components(root)
     ledger.require(1<=requests<=4000 and 0<=max_mib<=65536)
-    ledger.require(shutil.disk_usage(root).free>(max_mib+2048)*1024**2)
+    ledger.require(shutil.disk_usage(root).free > 2048*1024**2)
+    max_mib = rescue.capacity_mib(root, max_mib)
     result={"paused":False,"failures":[]}
     with closing(ledger.Ledger(root)) as store:
         api=collector.Client(store,requests,token)
@@ -127,12 +130,16 @@ def sync(root, token, requests, max_mib):
             except (ValueError,TypeError,KeyError):
                 result["failures"].append("conversations")
         sweep=result.get("conversations",{})
+        result["origins"]=origins3.materialize(store)
+        targets=history_targets.candidates(store.db)
         result.update(store.report(),requests=api.used+result.get("edits",{}).get("requests",0)
                       +sweep.get("requests",0),response_bytes=api.received
                       +result.get("edits",{}).get("response_bytes",0)+sweep.get("bytes",0))
     # Anonymous Git capture never inherits the REST credential.
     try:
-        result["git"]=vaultgit.capture(root)
+        result["git"]=vaultgit.capture(root,candidates=targets,include_baseline=True)
+        if result["git"].get("baseline_ids",20652) != 20652:
+            result["failures"].append("git_baseline")
     except vaultgit.VaultError:
         result["failures"].append("git")
     if "rescue" not in result and (root/"rescue"/"HEAD").exists():
@@ -224,12 +231,15 @@ def main():
     token=os.environ.pop("SEA_TOKEN",None)
     parser=argparse.ArgumentParser(description=__doc__)
     commands=parser.add_subparsers(dest="action",required=True)
-    for name in ("sync","verify","rebuild","search","backup","restore","restore-git","report"):
+    for name in ("sync","verify","rebuild","search","backup","restore","restore-git","report","related"):
         p=commands.add_parser(name)
         p.add_argument("--root",type=Path,required=True)
         if name=="sync":
             p.add_argument("--requests",type=int,default=750)
-            p.add_argument("--max-mib",type=int,default=1024)
+            p.add_argument("--max-mib",type=int,default=65536)
+        if name=="related":
+            p.add_argument("number",type=int)
+            p.add_argument("--limit",type=int,default=5)
         if name=="search":
             p.add_argument("phrase")
             p.add_argument("--limit",type=int,default=5)
@@ -252,7 +262,10 @@ def main():
             result=json.loads((root/"latest.json").read_bytes())
         else:
             with closing(ledger.Ledger(root)) as store:
-                result=store.search(args.phrase,args.limit,args.history)
+                if args.action=="related":
+                    result=origins3.related(store,args.number,args.limit)
+                else:
+                    result=store.search(args.phrase,args.limit,args.history)
     print(json.dumps(result,sort_keys=True,separators=(",",":")))
     return int(isinstance(result,dict) and bool(result.get("failures")))
 

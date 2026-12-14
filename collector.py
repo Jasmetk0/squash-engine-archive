@@ -9,6 +9,7 @@ from urllib.parse import urlsplit, parse_qsl, urlencode
 from urllib.request import build_opener, HTTPRedirectHandler, ProxyHandler, Request
 
 import ledger
+import origins3
 
 REPO = "Jasmetk0/squash-tour-beta"
 BASE = "https://api.github.com/repos/" + REPO
@@ -199,7 +200,7 @@ class Client:
         cursor=self.store.db.execute("SELECT next FROM cursor WHERE task=?",(task,)).fetchone()
         uri=cursor[0] if resume and cursor and cursor[0] else start
         if family=="artifacts" and lane=="rescue" and self.token:
-            max_pages=min(120,max(5,self.limit//3))
+            max_pages=min(120,max(5,(self.limit-self.used)//2))
         seen=set()
         while uri and (max_pages is None or len(seen)<max_pages):
             ledger.require(uri not in seen)
@@ -224,6 +225,8 @@ class Client:
         db=self.store.db
         with db:
             db.executemany("INSERT OR IGNORE INTO queue VALUES(?,?,?,0,0)",ROOTS)
+        origins3.schedule(db)
+        turn=db.execute("SELECT count(*) FROM queue WHERE last>0").fetchone()[0]
         # Revisit base lists independently of the growing per-item job queue.
         # Rotate by last durable page. A failed page keeps its cursor.
         roots={r[0] for r in ROOTS}
@@ -234,7 +237,12 @@ class Client:
                  AND route IN ({slots}) ORDER BY last,route LIMIT 1""",(now,*roots)).fetchone()
             if row:
                 self.scan(*row,"work")
-            child=db.execute(f"""SELECT route,family,subkey FROM queue WHERE due<=?
+            if self.used >= self.limit:
+                break
+            child=origins3.next_child(db,now,turn)
+            turn+=1
+            if not child:
+                child=db.execute(f"""SELECT route,family,subkey FROM queue WHERE due<=?
                  AND route NOT IN ({slots}) ORDER BY last, rowid LIMIT 1""",(now,*roots)).fetchone()
             if child:
                 self.scan(*child,"work")
