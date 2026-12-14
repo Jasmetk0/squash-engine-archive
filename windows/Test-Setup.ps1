@@ -91,6 +91,14 @@ if ($preview -notlike 'Preview only.*') { throw 'Expected a non-activating previ
 $preview = . "$PSScriptRoot\Save-Git.ps1"
 if ($preview -notlike 'Preview only.*') { throw 'Missing default preview.' }
 
+# Exercise the real preflight's sanitized error mapping before mocking it.
+function Confirm-ArchiveHost { throw 'synthetic-sensitive-host-detail' }
+$blockedMessage = ''
+try { $null = Get-PortableGitPlan $sample } catch { $blockedMessage = $_.Exception.Message }
+if ($blockedMessage -cne 'Portable Git preflight blocked: HOST. See windows/PREFLIGHT.md.') {
+    throw 'Host failure was not sanitized.'
+}
+
 $script:portableProbes = 0
 $script:portableCaptures = 0
 $script:portableBlocked = $false

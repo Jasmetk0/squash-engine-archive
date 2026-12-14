@@ -20,18 +20,18 @@ function Get-PortableGitPlan([string]$Repo) {
         $git = (Get-Command git.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
         Assert-ArchiveProgram $python 'python.exe'
         Assert-ArchiveProgram $git 'git.exe'
-        & $python -I -S -B -c 'import sys; sys.exit(int(sys.version_info < (3, 11)))' | Out-Null
+        & $python -I -S -B -c 'import sys; sys.exit(int(sys.version_info < (3, 11)))' 2>$null | Out-Null
         if ($LASTEXITCODE -ne 0) { throw 'Python 3.11+ required.' }
-        & $git --version | Out-Null
+        & $git --version 2>$null | Out-Null
         if ($LASTEXITCODE -ne 0) { throw 'Git for Windows required.' }
 
         $stage = 'CHECKOUT'
         if (!(Test-Path -LiteralPath "$Repo\.git") -or !(Test-Path -LiteralPath "$Repo\archive.py" -PathType Leaf)) {
             throw 'Use the reviewed archive checkout.'
         }
-        $changes = & $git --no-optional-locks -C $Repo -c core.fsmonitor=false status --porcelain --untracked-files=all -- '*.py' 'windows'
+        $changes = & $git --no-optional-locks -C $Repo -c core.fsmonitor=false status --porcelain --untracked-files=all -- '*.py' 'windows' 2>$null
         if ($LASTEXITCODE -ne 0 -or $changes) { throw 'Use a clean checkout.' }
-        $commit = & $git --no-optional-locks -C $Repo rev-parse --verify HEAD
+        $commit = & $git --no-optional-locks -C $Repo rev-parse --verify HEAD 2>$null
         if ($LASTEXITCODE -ne 0 -or $commit -isnot [string] -or $commit -cnotmatch '^[0-9a-f]{40}\z') {
             throw 'Cannot identify checkout.'
         }
