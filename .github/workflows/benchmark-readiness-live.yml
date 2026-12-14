@@ -1,0 +1,43 @@
+name: Live benchmark readiness diagnostic
+on:
+  push:
+    branches: [audit/benchmark-readiness-v7]
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.repository == 'Jasmetk0/squash-engine-archive' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Verify public benchmark readiness without source access
+        shell: bash
+        run: |
+          set -euo pipefail
+          git -c http.followRedirects=false fetch --no-tags --no-recurse-submodules https://github.com/Jasmetk0/squash-engine-archive.git refs/heads/statistics:refs/remotes/origin/statistics
+          python -B - <<'PY'
+          from pathlib import Path
+          import json, time
+          from ledger import require
+          import benchmark_readiness as b
+          import project_memory as m
+          start = time.monotonic()
+          report = b.audit(Path("."))
+          elapsed = time.monotonic()-start
+          require(report["catalog_reports"]>0 and report["measurements"]>0)
+          require(sum(report["public_context_patterns"].values())==report["measurements"])
+          require(sum(report["operations"].values())==report["measurements"])
+          require(sum(report["units"].values())==report["measurements"])
+          require(sum(v["reports"] for v in report["formats"].values())==report["catalog_reports"])
+          require(sum(v.get("measurements",0) for v in report["formats"].values())==report["measurements"])
+          require(sum(v.get("reports_with_measurements",0) for v in report["formats"].values())==report["reports_with_measurements"])
+          require(sum(report["markdown_arm_group_states"].values())==report["markdown_explicit_arm_groups"])
+          require(report["automatically_comparable_measurements"]==0)
+          require(report["network_requests"]==0)
+          require(b.audit(Path("."))==report)
+          print(json.dumps(report,sort_keys=True))
+          print(json.dumps(dict(output_bytes=len(m.encode(report)),elapsed_s=round(elapsed,3)),sort_keys=True))
+          PY
