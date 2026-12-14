@@ -89,3 +89,20 @@ class RecoveryTests(unittest.TestCase):
              mock.patch.object(p.objects,"commit_types",return_value={E}):
             with self.assertRaises(ValueError):
                 p.compare(Path("."),target)
+
+    def test_receipt_requires_verified_baseline_and_exact_snapshot_chain(self):
+        self.assertRaises(ValueError, p.sealed_receipt, plan({A,B},{A},[C],{A}))
+        target = p.from_replay(dict(anchored_chain_complete=True,root=A,tip=B,
+                                    graph_union_plus_pinned_candidates=3),
+                               dict(observed={A,B},latest={A},pinned=[C],
+                                    baseline={A},snapshots=(A,B)))
+        with mock.patch.object(p.history_chain,"ROOT",A), \
+             mock.patch.object(p.history_targets,"BASELINE_COUNT",1):
+            receipt = p.sealed_receipt(target)
+        self.assertEqual(receipt["history_snapshots"],[A,B])
+        self.assertEqual(receipt["targets"],[A,B,C])
+        self.assertEqual(receipt["target_digest"],p.summary(target)["target_digest"])
+        with self.assertRaises(ValueError):
+            p.from_replay(dict(anchored_chain_complete=True,root=A,tip=B,
+                               graph_union_plus_pinned_candidates=2),
+                          dict(observed={A,B},latest={A},pinned=[],baseline={A},snapshots=(B,A)))
