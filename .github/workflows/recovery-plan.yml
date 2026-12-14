@@ -8,7 +8,7 @@ permissions:
   contents: read
 jobs:
   recovery:
-    if: github.repository == 'Jasmetk0/squash-engine-archive' && github.event.repository.private == false && (github.ref == 'refs/heads/buuk' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == 'Jasmetk0/squash-engine-archive' && github.event.pull_request.head.ref == 'archive/recovery-plan-v6'))
+    if: github.repository == 'Jasmetk0/squash-engine-archive' && github.event.repository.private == false && (github.ref == 'refs/heads/buuk' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == 'Jasmetk0/squash-engine-archive' && (github.event.pull_request.head.ref == 'archive/recovery-plan-v6' || github.event.pull_request.head.ref == 'archive/portable-plan-v6')))
     runs-on: ubuntu-24.04
     timeout-minutes: 18
     steps:
