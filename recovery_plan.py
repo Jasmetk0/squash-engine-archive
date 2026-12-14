@@ -7,6 +7,7 @@ from pathlib import Path
 
 import benchmark_index as batch
 import history_chain
+import history_targets
 import report_sha_audit as objects
 
 CHUNK = 2048
@@ -21,6 +22,7 @@ class Plan:
     pinned: tuple
     baseline: frozenset | None
     targets: tuple
+    snapshots: tuple = ()
 
 
 def require(ok, message):
@@ -47,7 +49,12 @@ def from_replay(report, inventory):
     # identities, before the current graph. The vault filters already present IDs.
     targets = tuple(dict.fromkeys((*pinned, *sorted(observed-latest), *sorted(latest))))
     require(set(targets) == union and len(targets) == len(union), "target union mismatch")
-    return Plan(report["root"], report["tip"], observed, latest, pinned, baseline, targets)
+    snapshots = tuple(inventory.get("snapshots", ()))
+    if snapshots:
+        require(len(snapshots) <= 2048 and len(snapshots) == len(set(snapshots))
+                and all(map(objects.oid, snapshots)) and snapshots[0] == report["root"]
+                and snapshots[-1] == report["tip"], "invalid snapshot evidence")
+    return Plan(report["root"], report["tip"], observed, latest, pinned, baseline, targets, snapshots)
 
 
 def make_plan(archive, **options):
@@ -82,6 +89,19 @@ def summary(plan, available=None):
         if old is not None:
             result["additional_vs_legacy_available"] = len((subsets["all_candidates"]-old)&available)
     return result
+
+
+def sealed_receipt(plan):
+    """Retain the exact verified candidate set, not just its aggregate digest."""
+    require(plan.root == history_chain.ROOT and bool(plan.snapshots)
+            and plan.snapshots[0] == plan.root and plan.snapshots[-1] == plan.tip
+            and plan.baseline is not None and len(plan.baseline) == history_targets.BASELINE_COUNT
+            and plan.baseline <= set(plan.targets), "verified full baseline required")
+    info = summary(plan)
+    return dict(schema=1, history_root=plan.root, history_tip=plan.tip,
+                history_snapshots=list(plan.snapshots),
+                baseline_ids=len(plan.baseline), baseline_sha256=history_targets.SHA256,
+                target_digest=info["target_digest"], targets=sorted(plan.targets))
 
 
 def compare(source, plan):

@@ -150,7 +150,7 @@ def replay(archive, *, tip=None, root=ROOT, max_snapshots=128, max_bytes=512 * 1
     if sha is not None:
         report["lookup"] = record(sha)
     inventory = dict(observed=frozenset(seen), latest=frozenset(previous_graph),
-                     pinned=pinned, baseline=baseline)
+                     pinned=pinned, baseline=baseline, snapshots=tuple(shas))
     return report, inventory
 
 
