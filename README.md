@@ -1,9 +1,11 @@
 # Squash Engine · Veřejná historie
 
-Přírůstkové čtení od 2026-12-13T22:36:18Z do 2026-12-13T22:36:30Z zachytilo 400 různých ID z čela přehledu. API nakonec hlásilo 36671 běhů. Všechny dosavadní identity byly zachovány. Celkem máme 36671 ID. Shoda počtů neprokazuje totožnost všech položek. Objem JSON vyjadřuje délku po normalizaci.
+Pozorování začalo 2026-12-14T13:59:25Z. Každý commit této větve je samostatný snímek.
 
-Ostatní kategorie patří k inventuře z 2026-12-13T20:06:46Z. Časy a rozsah uvádějí [metriky](metrics.json) a [inventurní záznam](census.json).
+- [Graf historie](commits.tsv) zahrnuje 20885 commitů včetně vedlejších větví.
+- [Časová osa](timeline.tsv) zahrnuje 2164 PR a 23 Issues.
+- [Běhy Actions](runs.tsv) zahrnují 36941 dosud zachycených identit. Historie se průběžně doplňuje.
+- [Reference](refs.tsv) obsahují 4808 pozorování. Názvy běžných větví nahrazuje SHA-256.
+- [Expirace v UTC](expiry.tsv) obsahují 9406 ověřených aktivních položek. Počty v průchodu souhlasily.
 
-[Běhy](runs.tsv) · [Expirace v UTC](expiry.tsv) · [Časová osa](timeline.tsv) · [Graf commitů](commits.tsv) · [Reference](refs.tsv) · [Dashboard](index.html)
-
-Jde o veřejné indexy. Binární originály ani osobní údaje nejsou součástí tohoto snímku.
+Stáhni [dashboard](index.html) a otevři ho lokálně. [Inventura](census.json) a [statistiky](metrics.json) vznikají v různých okamžicích. Indexy nenahrazují zálohu originálů. Integritu ověří příkaz `sha256sum -c SHA256SUMS`.
