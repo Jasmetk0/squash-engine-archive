@@ -1,0 +1,61 @@
+name: Live structured report context diagnostic
+on:
+  push:
+    branches: [audit/report-context-v7]
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.repository == 'Jasmetk0/squash-engine-archive' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Fetch only the public archive history
+        shell: bash
+        run: |
+          set -euo pipefail
+          git -c http.followRedirects=false -c protocol.allow=never -c protocol.https.allow=always fetch --depth=129 --no-tags --no-recurse-submodules https://github.com/Jasmetk0/squash-engine-archive.git refs/heads/history:refs/remotes/origin/history
+      - name: Temporary public Git restore and aggregate-only report audit
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -B - <<'PY'
+          import json, os, time, tempfile
+          from pathlib import Path
+          import recovery_plan as p
+          import vaultgit
+          import report_context as c
+          from ledger import require
+          os.umask(0o077)
+          start = time.monotonic()
+          plan = p.make_plan(Path("."))
+          with tempfile.TemporaryDirectory() as work:
+              home = Path(work)
+              primary = home/"primary"
+              primary.mkdir(mode=0o700)
+              captured = vaultgit.capture(primary, candidates=plan.targets, limit=32,
+                                          recovery_plan=p.sealed_receipt(plan))
+              restored_path = home/"restored.git"
+              restored = vaultgit.restore(primary, restored_path)
+              coverage = p.compare(restored_path, plan)
+              require(coverage["without_local_commit_object"]["all_candidates"] == 0)
+              require(restored["recovery_plan"]["target_digest"]==p.sealed_receipt(plan)["target_digest"])
+              ready = time.monotonic()
+              report = c.audit(restored_path)
+              audit_s = time.monotonic()-ready
+              require(report["measurements"]>0 and report["structured_candidates"]>0)
+              require(all(sum(v.values())==report["measurements"] for v in report["field_states"].values()))
+              require(report["automatically_comparable_measurements"]==0 and report["network_requests"]==0)
+              require(report["scenario_candidates"]>=report["direct_scenario_candidates"])
+              summary = dict(history_tip=plan.tip, known_candidates=len(plan.targets),
+                             missing_candidates=0, capture_commits=restored["commits"],
+                             bundle_bytes=restored["bundle_bytes"], targeted_fetch_requests=captured["fetch_requests"],
+                             audit_s=round(audit_s,3))
+          summary.update(temporary_copy_removed=True, permanent_private_bytes=0,
+                         total_s=round(time.monotonic()-start,3))
+          print(json.dumps(report,sort_keys=True))
+          print(json.dumps(summary,sort_keys=True))
+          PY
