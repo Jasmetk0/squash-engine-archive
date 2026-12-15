@@ -1,1 +1,1 @@
-{"finish":"2026-12-13T22:46:56Z","history":"9df7b9448f8dbb9d2c419f453b154fb0c266b276","latest":36671,"expected":71,"records":71,"unresolved":0,"requests":71,"normalized_json_bytes":906738}
+{"cursor": 0, "errors": {}, "expected": 71, "finish": "2026-12-15T23:57:20Z", "history": "2e9ce79e12e4587cf22b609f9df62708fb2625f1", "latest": 37241, "prior_only": 0, "records": 71, "requests": 1, "response_bytes": 5394, "unfinished": 0, "unresolved": 0}
