@@ -1,7 +1,7 @@
-# Diskuse, recenze a dostupné úpravy
+# PR a Issues · struktura diskusí
 
-Od 2026-12-13T20:57:55Z proběhl postupný sběr vláken. Kontrola od 2026-12-13T21:12:19Z prošla 2176 kořenových záznamů a znovu načetla 6 změněných nebo nových podstromů. Celkem 2153 PR, 23 Issues, 258 komentářů, 463 recenzí, 784 vláken, 784 řádkových komentářů a 3172 dostupných záznamů historie úprav.
+[Index](conversations.tsv) obsahuje 2237 PR a 27 Issues. Zahrnuje 604 diskusních komentářů, 630 recenzí, 1405 vláken, 1405 řádkových komentářů a 3426 událostí úprav. Počet hlášených mezer je 0. Omezení u nadřazené položky ovlivňuje i známé počty podřízených položek.
 
-[Strom diskusí](conversations.tsv) · [Metriky](metrics.json) · [Kontrola](SHA256SUMS)
+Sloupec parent odkazuje na číslo row v témže souboru. ID 0 označuje chybějící veřejný číselný identifikátor. Čas je UTC, pomlčka značí neznámou hodnotu. Počet editací −1 znamená nedostupnou historii. Viditelné události neprokazují úplnou historii původního znění. Veřejný index neobsahuje autory ani text.
 
-Parent odkazuje na row v témže souboru. ID 0 značí nedostupné číselné ID. Časy jsou v UTC. U počtů podřízených položek jsou jmenovatele odvozené z posledního úplného průchodu příslušného vlákna. Změny skryté před API nebo bez změny času a počtu mohou chybět. Obsah, identity a původní znění editací se nezveřejňují.
+[Stav sběru](metrics.json) · [SHA-256](SHA256SUMS)
