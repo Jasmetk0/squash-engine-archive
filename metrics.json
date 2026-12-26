@@ -1,1 +1,1 @@
-{"cursor": 19, "errors": {}, "expected": 90, "finish": "2026-12-25T11:13:37Z", "history": "b90db90b306ac3cef7756a0656cff412fad4fe2f", "latest": 41901, "prior_only": 0, "records": 90, "requests": 5, "response_bytes": 58296, "unfinished": 0, "unresolved": 0}
+{"cursor": 19, "errors": {}, "expected": 90, "finish": "2026-12-26T10:45:11Z", "history": "b90db90b306ac3cef7756a0656cff412fad4fe2f", "latest": 41901, "prior_only": 0, "records": 90, "requests": 1, "response_bytes": 5394, "unfinished": 0, "unresolved": 0}
