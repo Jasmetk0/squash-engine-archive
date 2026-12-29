@@ -1,9 +1,9 @@
-# Vývoj projektu od 2026-03-29 do 2026-12-28 v UTC
+# Vývoj projektu od 2026-03-29 do 2026-12-29 v UTC
 
-[Denní tabulka](daily.tsv) pokrývá 275 dní včetně dní bez aktivity. Zachycuje 26128 commitů napříč větvemi a 15367 v historii buuk. Poslední den nemusí být uzavřený. Commity řadíme podle data committera. Objem změn počítáme u commitů s nejvýše jedním rodičem. Přesun je smazání a přidání, binární soubory mají jen počty změn. Sloupce code vycházejí z přípony včetně testů. Počet změněných řádků neměří velikost aplikace ani produktivitu.
+[Denní tabulka](daily.tsv) pokrývá 276 dní včetně dní bez aktivity. Zachycuje 26289 commitů napříč větvemi a 15658 v historii buuk. Poslední den nemusí být uzavřený. Commity řadíme podle data committera. Objem změn počítáme u commitů s nejvýše jedním rodičem. Přesun je smazání a přidání, binární soubory mají jen počty změn. Sloupce code vycházejí z přípony včetně testů. Počet změněných řádků neměří velikost aplikace ani produktivitu.
 
 [Časová osa](timeline.tsv) zahrnuje 2440 PR a 39 Issues. Uzavřená PR zahrnují i sloučená. Dřívější znovuotevření mohou chybět.
 
-[Katalog](reports.tsv) rozlišuje 1569 unikátních verzí možných reportů. [Měření](benchmarks.tsv) obsahují 13431 přesně rozpoznaných hodnot. SHA odkazuje na commit s reportem. Měřená revize může být jiná. Nulový týden nebo počet hráčů znamená neznámou hodnotu. Neznámé formáty se nedopočítávají.
+[Katalog](reports.tsv) rozlišuje 1596 unikátních verzí možných reportů. [Měření](benchmarks.tsv) obsahují 13431 přesně rozpoznaných hodnot. SHA odkazuje na commit s reportem. Měřená revize může být jiná. Nulový týden nebo počet hráčů znamená neznámou hodnotu. Neznámé formáty se nedopočítávají.
 
 [Stav sběru](metrics.json) · [SHA-256](SHA256SUMS)
