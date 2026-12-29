@@ -1,6 +1,6 @@
 # Veřejné události a pohyby větví
 
-[Pozorované události](events.tsv) ze tří rozhraní. Aktivita repozitáře 27630, historie Issues a PR 6011, omezený proud veřejných událostí 258.
+[Pozorované události](events.tsv) ze tří rozhraní. Aktivita repozitáře 27758, historie Issues a PR 6039, omezený proud veřejných událostí 216.
 
 Zdroje se mohou překrývat. Číslo 0 značí nedostupné číslo položky. Typ other zahrnuje nerozpoznané typy. Příznak more v metrikách značí nedočtené pokračování. Jména větví jsou nahrazena SHA-256. Časy jsou v UTC. Historie GitHubu je omezená.
 
