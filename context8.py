@@ -6,7 +6,7 @@ import project_memory as memory
 from ledger import require
 
 
-TABLES = ("timeline", "commits", "runs", "attempts", "benchmarks", "conversations", "events")
+TABLES = ("timeline", "commits", "runs", "attempts", "reports", "benchmarks", "conversations", "events")
 LIMITS = {
     "timeline": "formal_status_only",
     "commits": "graph_presence_not_integration",
@@ -50,6 +50,20 @@ def matching(snap, name, field, keys):
             yield entry(snap, name, line, row, links)
 
 
+def discussions(snap, numbers):
+    roots_seen = set()
+    for line, row in snap.rows("conversations"):
+        key = row["number"]
+        if key not in numbers:
+            continue
+        kind = row["kind"]
+        require(kind in memory.discussions.KINDS)
+        if kind in ("pr", "issue"):
+            require(key not in roots_seen and numbers[key] in (None, kind))
+            roots_seen.add(key)
+        yield entry(snap, "conversations", line, row, {"exact_number"})
+
+
 def workflows(snap, revisions):
     """Match both id and immutable metadata, count only known prior positions."""
     if not revisions:
@@ -65,12 +79,12 @@ def workflows(snap, revisions):
     seen = set()
     for line, row in snap.rows("runs"):
         rid = row["id"]
+        require(rid not in seen)
+        seen.add(rid)
         links = revisions.get(row["head_sha"])
         if not links and rid not in prior:
             continue
         memory.runindex._validate(tuple(row.values()))
-        require(rid not in seen)
-        seen.add(rid)
         n = int(row["run_attempt"])
         require(n <= 10000)
         siblings = prior.get(rid, {})
@@ -101,6 +115,14 @@ def interleave(*groups):
         active = remaining
 
 
+def selected(number=None, sha=None, subsystem=None):
+    if subsystem is not None:
+        records = list(catalog.related(subsystem=subsystem))
+        if not any(r["engine_sha"] for r in records):
+            return ("timeline", "conversations", "events")
+    return TABLES
+
+
 def query(*, number=None, sha=None, subsystem=None, limit=5, budget=4096,
           cursor=None, snapshot=None):
     require(sum(v is not None for v in (number, sha, subsystem)) == 1)
@@ -114,8 +136,9 @@ def query(*, number=None, sha=None, subsystem=None, limit=5, budget=4096,
         if record["engine_sha"]:
             revisions.setdefault(record["engine_sha"], set()).add("reviewed_revision")
 
-    snap = snapshot or memory.Snapshot(TABLES)
-    sources = {k: snap.sources[k] for k in TABLES}
+    names = selected(number, sha, subsystem)
+    snap = snapshot or memory.Snapshot(names)
+    sources = {k: snap.sources[k] for k in names}
     for name, source in sources.items():
         require(memory.SHA.fullmatch(source["snapshot"]) and source["file"] == name + ".tsv")
         memory.utc(source["observed_at"])
@@ -125,17 +148,22 @@ def query(*, number=None, sha=None, subsystem=None, limit=5, budget=4096,
     for item, roles in roots(snap, numbers, sha):
         primary.append(item)
         if number is not None:
+            numbers[str(number)] = item["record"]["kind"]
             for oid, role in roles.items():
                 revisions.setdefault(oid, set()).update(role)
+    if revisions:
+        catalog.check_index(snap)
+    actions = list(workflows(snap, revisions))
+    discussion = list(discussions(snap, numbers)) if numbers else []
     identities = {n: {"exact_number"} for n in numbers}
 
     def rows(offset):
         groups = interleave(
             (dict(table="reviewed", record=r) for r in records),
             primary, matching(snap, "commits", "commit_sha", revisions),
-            workflows(snap, revisions),
+            actions,
             matching(snap, "benchmarks", "commit_sha", revisions),
-            matching(snap, "conversations", "number", identities),
+            discussion,
             matching(snap, "events", "number", identities))
         return islice(groups, offset, None)
 

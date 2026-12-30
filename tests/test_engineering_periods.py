@@ -23,12 +23,13 @@ class Example:
 
     def __init__(self):
         self.sources = {name: dict(snapshot="c" * 40, observed_at="2025-01-02T03:04:05Z",
-                                   file=name + ".tsv") for name in ("daily", "benchmarks")}
+                                   file=name + ".tsv") for name in ("daily", "benchmarks", "reports")}
         self.data = {
             "daily": [daily("2024-12-29", commits=3, merges=1, prs_merged=2),
                       daily("2024-12-30", commits=2, buuk_commits=1, code_additions=6),
                       daily("2024-12-31", commits=1, merges=1, buuk_commits=1, buuk_merges=1),
                       daily("2025-01-01", commits=4, prs_merged=3)],
+            "reports": ["\t".join(["a"*40, "1735516800", "b"*40, "md", "indexed", "80", "3", "0"])],
             "benchmarks": [report("2024-12-30", 1), report("2024-12-30", 2),
                            report("2024-12-30", 3, "unspecified", "replay")],
         }

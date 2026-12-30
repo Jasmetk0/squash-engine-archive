@@ -4,6 +4,7 @@ from datetime import date, timedelta
 
 from ledger import require
 import project_memory as memory
+from experiment_catalog import check_index
 
 
 # Public report labels, never guesses based on paths, PR text or nearby dates.
@@ -55,12 +56,7 @@ def _matches(scope, row):
 
 
 def _reports(snap, scope, selected):
-    seen = set()
     for line, row in snap.rows("benchmarks"):
-        memory.validate("benchmarks", row)
-        identity = (row["blob_sha"], int(row["line"]), int(row["ordinal"]))
-        require(identity not in seen and min(identity[1:]) > 0)
-        seen.add(identity)
         stamp = (date(1970, 1, 1) + timedelta(days=int(row["committer_unix"]) // 86400))
         key = selected.get(stamp.isoformat())
         if key and _matches(scope, row):
@@ -105,13 +101,14 @@ def query(*, since=None, until=None, group="month", subsystem=None,
     require(group in ("month", "week", "interval"))
     scopes = set(METRIC_SCOPES) | (memory.WORDS["operation"] - {"unspecified"})
     require(subsystem is None or subsystem in scopes)
-    names = ("daily", "benchmarks")
+    names = ("daily", "benchmarks", "reports")
     snap = snapshot or memory.Snapshot(names)
     sources = {name: snap.sources[name] for name in names}
     revision = sources["daily"]["snapshot"]
     require(memory.SHA.fullmatch(revision) and revision == sources["benchmarks"]["snapshot"])
     observed = memory.utc(sources["daily"]["observed_at"])
     require(observed == sources["benchmarks"]["observed_at"])
+    check_index(snap)
     days = _days(snap)
     start, end = next(iter(days)), next(reversed(days))
     first = start if since is None else memory.day(since)

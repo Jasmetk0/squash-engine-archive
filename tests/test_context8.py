@@ -17,6 +17,7 @@ def snapshot():
         runs=[f"3\t42\t3\t{T}\t{T}\tcompleted\tsuccess\t{A}"],
         attempts=[f"3\t42\t1\t{T}\t{T}\tcompleted\tfailure\t{A}\t{T}"],
         commits=[f"{A}\t\t10", f"{B}\t{A}\t20"],
+        reports=[f"{B}\t20\t{A}\tmd\tindexed\t20\t1\t0"],
         benchmarks=[f"{B}\t20\t{A}\t1\t1\tsave\twall\t20\ts\t1040\t0"],
         conversations=[f"7\tedit\t1\t1\t42\tREDACTED\t{T}\t1"],
         events=[f"issues\t1\t{T}\tclosed\t7\t-\t-\t-"])
@@ -72,3 +73,16 @@ class Context(unittest.TestCase):
         snap.sources["runs"]["snapshot"] = B
         with self.assertRaises(ValueError):
             context8.query(cursor=first["next"], **opts)
+
+    def test_conflicts_fail_before_pagination(self):
+        for case in ("workflow", "report", "discussion"):
+            snap = snapshot()
+            if case == "workflow":
+                snap.data["attempts"] = []
+                snap.data["runs"].append(snap.data["runs"][0].replace(A, "e"*40))
+            elif case == "report":
+                snap.data["reports"][0] = snap.data["reports"][0].replace(B, A)
+            else:
+                snap.data["conversations"].append(f"7\tissue\t1\t0\t42\tOPEN\t{T}\t0")
+            with self.subTest(case=case), self.assertRaises(ValueError):
+                context8.query(number=7, snapshot=snap, limit=1)

@@ -153,9 +153,16 @@ def compatible(a, b):
             and all(a["benchmark"][k] == b["benchmark"][k] for k in CONTEXT))
 
 
-def observations(snap):
+def check_index(snap):
+    a, b = (snap.sources[k] for k in ("reports", "benchmarks"))
+    require(memory.SHA.fullmatch(a["snapshot"]) and a["snapshot"] == b["snapshot"])
+    require(memory.utc(a["observed_at"]) == b["observed_at"])
     readiness.summarize((r for _, r in snap.rows("reports")),
                         (r for _, r in snap.rows("benchmarks")))
+
+
+def observations(snap):
+    check_index(snap)
     source = snap.sources["benchmarks"]
     for line, row in snap.rows("benchmarks"):
         yield dict(table="benchmarks", line=line, record=row, quality="index_only",
