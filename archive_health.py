@@ -190,8 +190,9 @@ def attempt_contract(attempts, linked_history, latest_history):
         key = (rid, int(number))
         require(key not in observed)
         observed[key] = (workflow, sha)
-        if key in expected:
-            require(observed[key] == linked[rid][:2])
+        for index in (linked, latest):
+            if rid in index:
+                require(observed[key] == index[rid][:2])
     unresolved = expected - observed.keys()
     prior_only = observed.keys() - expected
     for name, count in (('latest', len(linked)), ('expected', len(expected)),

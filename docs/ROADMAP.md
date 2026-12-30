@@ -36,3 +36,10 @@
 3. Po #5 prověřit skutečné chování přenosů Range na chráněném zařízení a porovnat ručně zachráněné soubory s údaji dodavatele. První cyklus změřit po kategoriích. Přezkoušet přerušení a následné přihlášení do Windows.
 4. Po aktivaci veřejných plánů sledovat každý první výsledek schedule, návaznost rodičů a stav kurzorů. U attempts ověřit počet párů vůči přesnému snímku history. Neznámé položky znovu dočítat a nahradit pouze odvozené pohledy.
 5. Prozkoumat odmítnuté Python bloby a zbývající formáty reportů. Doložit platformu, konfiguraci a měřenou revizi před prohlášením dvou výsledků za srovnatelné. Sledovat růst času přehrání a doměřit celé úložiště po 30 a 90 dnech.
+
+## Etapa 8 · nezávislá přejímka
+
+1. Prioritně posoudit [opravu rozpočtu #23](https://github.com/Jasmetk0/squash-engine-archive/pull/23). Po případném sloučení doložit obnovu plánu, mezeru běhů a stáří obou hodin. [Audit](AUDIT8.md).
+2. Samostatně posoudit #22 a [veřejné balíčky](../packets/README.md). Nezávisle zopakovat [přejímku](ACCEPTANCE8.md) nad dosud nepoužitými otázkami. Měřit i počet opakovaných experimentů a čtení originálů při běžné práci.
+3. Pro prioritní experimenty doplňovat ručně ověřené podmínky, přesné revize a dřívější negativní výsledky. Bez nové dvojice plně kompatibilních dokladů nehodnotit zrychlení. Dále omezit objem opakovaného průchodu pr_history.
+4. Odložit embeddingy, další vizualizace, znalostní graf a MCP do ověření přínosu pro vývojové agenty. Soukromá aktivace i změna publikačních pravidel vyžadují zvláštní rozhodnutí vlastníka.

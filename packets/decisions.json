@@ -1,0 +1,5 @@
+{"schema":1,"topic":"decisions","source_cut_utc":"2026-12-30T16:57:10Z","reviewed_utc":"2026-12-30T22:35:29Z","quality":"reported","live_state":"unknown","source":"Jasmetk0/squash-tour-beta",
+"records":[
+{"id":"split","source_at":"2026-12-30T16:57:10Z","source_url":"https://github.com/Jasmetk0/squash-tour-beta/issues/2476#issuecomment-8228156590","engine_sha":null,"candidate_sha":"5c37fae04dd30472d1443fd29954bc9f9d1c0f19","facts":{"decision":"D4A","architecture":"approved","authority_change":"after_integration","merge":"separate_consent"},"limit":"no_merge_authority","reviewed_at":"2026-12-30T22:35:29Z","age_s_at_cut":0},
+{"id":"fax","source_at":"2026-12-30T16:57:10Z","source_url":"https://github.com/Jasmetk0/squash-tour-beta/issues/2476#issuecomment-8228156590","engine_sha":null,"facts":{"decision":"D3A","events":76,"regular":75,"finals":1,"min_seasons":25,"min_initial_players":1000,"regression_events":80},"limit":"not_run_authorization","reviewed_at":"2026-12-30T22:35:29Z","age_s_at_cut":0}
+]}

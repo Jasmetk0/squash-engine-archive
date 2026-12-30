@@ -41,7 +41,7 @@ METRICS = ({value[0] for value in bench.FIELDS.values()}
               "b_cpu", "instrumented_cumulative"})
 WORDS = {
     "kind": {"pr", "issue", "branch", "buuk", "pull_head", "pull_merge", "tag", "other"} | set(discussions.KINDS),
-    "state": {"open", "closed", "merged", "RESOLVED", "UNRESOLVED", "RECORDED"}
+    "state": {"open", "closed", "merged", "RESOLVED", "UNRESOLVED", "RECORDED", "REDACTED"}
              | set().union(*discussions.STATES.values()),
     "group": set(activity.CONFIG),
     "type": activity.FEED | activity.TYPES | activity.ISSUE | {"other"},
@@ -124,7 +124,12 @@ class Snapshot:
 
     @staticmethod
     def blob(sha, name):
-        return _git(Path.cwd(), "cat-file", "blob", sha + ":" + name)
+        spec = sha + ":" + name
+        size = int(_git(Path.cwd(), "cat-file", "-s", spec))
+        require(0 <= size < 40 * 1024**2)
+        raw = _git(Path.cwd(), "cat-file", "blob", spec)
+        require(len(raw) == size)
+        return raw
 
     def checked(self, sha, manifest, name):
         raw = self.blob(sha, name)
@@ -140,6 +145,18 @@ class Snapshot:
             yield i, dict(zip(fields, cols))
 
 
+def root_revisions(row):
+    """Reject malformed lifecycle data before using SHA as a join key."""
+    validate("timeline", row)
+    parsed = timeline.Row.parse("\t".join(row.values()) + "\n")
+    result = {}
+    for value, role in ((parsed.head_sha, "pr_head"), (parsed.merge_sha, "actual_merge")):
+        if value != "-":
+            require(value != "0" * 40 and parsed.kind == "pr")
+            result.setdefault(value, set()).add(role)
+    return result
+
+
 def selected(topic):
     if topic == "packet":
         return ISSUE_TABLES
@@ -151,11 +168,25 @@ def selected(topic):
     return (topic,)
 
 
-def page(topic, sources, filters, rows, limit=5, budget=4096, cursor=None):
+def age_seconds(age_at, observed_at):
+    seconds = (datetime.fromisoformat(utc(age_at)) - datetime.fromisoformat(utc(observed_at))).total_seconds()
+    require(seconds >= 0)
+    return int(seconds)
+
+
+def page(topic, sources, filters, rows, limit=5, budget=4096, cursor=None, age_at=None):
     """Opaque change detector binds pagination to the snapshot and selection."""
     require(1 <= limit <= 100 and 512 <= budget <= 65536)
     context = dict(schema=1, source="Jasmetk0/squash-engine-archive", topic=topic, evidence=sources)
     digest = hashlib.sha256(encode([context, filters])).hexdigest()[:24]
+    if age_at is not None:
+        context["age_at"] = utc(age_at)
+        # Presentation clock may advance between pages without changing the selection.
+        context["evidence"] = {
+            k: dict(v, age_s=age_seconds(age_at, v["observed_at"]))
+            if isinstance(v, dict) and "observed_at" in v else v
+            for k, v in sources.items()
+        }
     offset = 0
     if cursor:
         require(re.fullmatch(digest + r"\.[0-9]{1,12}", cursor))
@@ -166,6 +197,8 @@ def page(topic, sources, filters, rows, limit=5, budget=4096, cursor=None):
         if len(items) == limit:
             packet["next"] = f"{digest}.{offset + len(items)}"
             break
+        if age_at and row.get("table") in ("reviewed", "attempts"):
+            row = dict(row, age_s=age_seconds(age_at, row["record"]["observed_at"]))
         items.append(row)
         packet["next"] = f"{digest}.{offset + len(items)}"
         if len(encode(packet)) > budget:
@@ -180,7 +213,7 @@ def page(topic, sources, filters, rows, limit=5, budget=4096, cursor=None):
 
 
 def query(topic, *, number=None, sha=None, run=None, since=None, until=None, field=None,
-          limit=5, budget=4096, cursor=None, snapshot=None):
+          limit=5, budget=4096, cursor=None, snapshot=None, age_at=None):
     names = selected(topic)
     if topic == "packet":
         require(number is not None)
@@ -202,6 +235,7 @@ def query(topic, *, number=None, sha=None, run=None, since=None, until=None, fie
 
     def rows(offset):
         linked = set()
+        found = False
         for name in names:
             if topic == "coverage":
                 if offset:
@@ -216,7 +250,9 @@ def query(topic, *, number=None, sha=None, run=None, since=None, until=None, fie
                     if row["number"] != str(number):
                         continue
                     if topic == "packet" and name == "timeline":
-                        linked = {h for h in (row["head_sha"], row["merge_sha"]) if SHA.fullmatch(h)}
+                        require(not found)
+                        found = True
+                        linked = set(root_revisions(row))
                 if topic == "packet" and name in ("runs", "benchmarks"):
                     if row.get("head_sha", row.get("commit_sha")) not in linked:
                         continue
@@ -244,7 +280,7 @@ def query(topic, *, number=None, sha=None, run=None, since=None, until=None, fie
                 if topic == "packet":
                     result["link"] = "same_sha" if name in ("runs", "benchmarks") else "same_number"
                 yield result
-    return page(topic, snap.sources, filters, rows, limit, budget, cursor)
+    return page(topic, snap.sources, filters, rows, limit, budget, cursor, age_at)
 
 
 def code(*, path=None, sha=None, symbol=None, since=None, until=None, limit=5,
@@ -281,14 +317,34 @@ class Parser(argparse.ArgumentParser):
 
 def main():
     parser = Parser(description=__doc__, allow_abbrev=False)
-    parser.add_argument("topic", choices=[*TABLES, "packet", "coverage", "unmerged", "code"])
-    for key in ("number", "run", "limit", "budget"):
+    parser.add_argument("topic", choices=[*TABLES, "packet", "coverage", "unmerged", "code",
+                                          "context", "periods", "experiments", "task", "refresh-packet"])
+    for key in ("number", "run", "limit", "budget", "comparable"):
         parser.add_argument("--" + key, type=int, default={"limit":5, "budget":4096}.get(key))
-    for key in ("sha", "field", "since", "until", "path", "symbol", "cursor"):
+    for key in ("sha", "field", "since", "until", "path", "symbol", "cursor", "group", "subsystem"):
         parser.add_argument("--" + key)
+    parser.add_argument("--topic", dest="task_topic")
+    for option in ("age-at", "as-of", "known-by", "target-sha", "focus", "previous"):
+        parser.add_argument("--" + option)
     params = {k:v for k,v in vars(parser.parse_args()).items() if v is not None}
     topic = params.pop("topic")
-    result = code(**params) if topic == "code" else query(topic, **params)
+    if topic in ("context", "periods", "experiments"):
+        params.setdefault("age_at", datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
+    if topic in ("task", "refresh-packet") or (topic == "packet" and "task_topic" in params):
+        import task_packets
+        require(topic != "refresh-packet" or "previous" in params)
+        result = task_packets.query(topic=params.pop("task_topic"), **params)
+    elif topic == "context":
+        import context8
+        result = context8.query(**params)
+    elif topic == "periods":
+        import engineering_periods
+        result = engineering_periods.query(**params)
+    elif topic == "experiments":
+        import experiment_catalog
+        result = experiment_catalog.query(**params)
+    else:
+        result = code(**params) if topic == "code" else query(topic, **params)
     sys.stdout.buffer.write(encode(result))
 
 

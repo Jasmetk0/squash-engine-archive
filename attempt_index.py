@@ -48,6 +48,17 @@ def expected(current):
     return pairs
 
 
+def coverage(current, old):
+    needed = expected(current)
+    for (rid, _), row in old.items():
+        if rid in current:
+            require((row[1], row[7]) == (current[rid][1], current[rid][7]))
+    linked = needed & old.keys()
+    return dict(runs=len(current), prior=len(old), linked=len(linked),
+                missing=len(needed - old.keys()), outside_expected=len(old.keys() - needed),
+                unfinished=sum(old[k][5] != "completed" for k in linked))
+
+
 def reconcile(current, old, client, stamp, *, budget=120, cursor=0):
     project_memory.utc(stamp)
     needed = expected(current)
@@ -120,10 +131,9 @@ def snapshot():
 
 def main():
     current,old,prior,ref,history=snapshot()
-    needed=expected(current)
+    observed = coverage(current, old)
     if sys.argv[1:]==["verify"]:
-        print(json.dumps(dict(runs=len(current),prior=len(old),
-                              linked=len(needed & old.keys()),missing=len(needed-old.keys()))))
+        print(json.dumps(observed))
         return
     require(sys.argv[1:]==["refresh"])
     client=census.Client(os.environ.pop("GITHUB_TOKEN"))

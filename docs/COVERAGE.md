@@ -1,5 +1,7 @@
 # Matice pokrytí historie
 
+Novější [audit pěti větví k 30. 12. 2026](AUDIT8.md) odděluje stáří grafu od aktualizace běhů. [Přejímka Project Memory](ACCEPTANCE8.md) používá explicitní časové řezy.
+
 Měření z 13. prosince 2026 jsou výchozí kontrolní body. Aktuální hodnoty jsou ve [snímcích](https://github.com/Jasmetk0/squash-engine-archive/tree/history). U konkrétního commitu čti vždy společně metrics.json, census.json a SHA256SUMS. Lokální archiv na počítači vlastníka není aktivován. Ve sloupci originálů je proto nula, i pokud se při testu podařilo obsah obnovit.
 
 ## Etapa 4 · časové řezy 13. prosince 2026

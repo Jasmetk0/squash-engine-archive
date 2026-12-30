@@ -1,0 +1,36 @@
+# Phase 8 · provozní audit k 30. prosinci 2026
+
+Výchozí [buuk archivu](https://github.com/Jasmetk0/squash-engine-archive/commit/c29844361c4f60d9cedf2d1cc9e362092c1129f2) obsahoval #21. Jediným otevřeným návrhem před začátkem byl [draft #22](https://github.com/Jasmetk0/squash-engine-archive/pull/22) na 3f4019dea56247dff4b9323cfb812e188c089668. Tři přidané soubory s existujícím parserem Markdown byly převzaty beze změny jen do provizorních kombinovaných zkoušek. V novém kandidátu nejsou. Integrační větev zdroje při samostatné kontrole ukazovala ecdf78ffa25f32352c27218dd91f1fd3f3369db0. Statistiky níže zachytily starší a67574fa6f28b89820ff3126b68d9f07d05cae7f.
+
+## Pět veřejných projekcí
+
+| Větev a přesná verze | Dokončení UTC | B | Rozsah |
+|---|---|---:|---|
+| [attempts](https://github.com/Jasmetk0/squash-engine-archive/tree/955c6ad1cc1c16ea8be19f754bd789ee0d5b3c80) | 2026-12-30T11:28:11Z | 14 318 | 92/92 očekávaných starších pokusů, 0 nevyřešených proti danému history. |
+| [conversations](https://github.com/Jasmetk0/squash-engine-archive/tree/3cb094cbc0de21108e67c0fa1464dab770fad5a9) | 2026-12-30T11:25:07Z | 916 546 | 1 235 běžných komentářů, 890 reviews, 4 206 vláken, 3 897 záznamů editací. Texty nezahrnuty. |
+| [events](https://github.com/Jasmetk0/squash-engine-archive/tree/39d9f8b1f7c21bfc3cd86f0a1960462b9a989cae) | 2026-12-30T11:27:49Z | 5 880 589 | 27 868 aktivit, 6 054 událostí Issues, 251 časově omezených položek feedu. |
+| [history](https://github.com/Jasmetk0/squash-engine-archive/tree/fbc50fed21e8654ed166d5c5099276d13c08e6e3) | 2026-12-24T13:54:28Z | 9 503 230 | Graf 25 112 commitů, 14 654 dosažitelných z tehdejšího buuk. Index 43 655 běhů má samostatné dokončení 28. 12. 10:10:38 UTC. |
+| [statistics](https://github.com/Jasmetk0/squash-engine-archive/tree/91fa674c75601993c5348dc3201f23f55fb17690) | 2026-12-30T11:19:37Z | 2 358 856 | 26 431 commitů, 15 658 dosažitelných, 277 denních řádků, 2 440 PR, 46 Issues. |
+
+Celkem 18 673 539 logických B aktuálních projekcí včetně manifestů. Indexy nejsou důkazem uchování originálů. V tomto bloku u všech kategorií trvale soukromě uloženo 0 B, z privátní zálohy obnoveno 0 B. Stav zařízení vlastníka, dříve uložených originálů a druhé fyzické kopie zůstává neznámý. Přehrání níže pracovalo pouze s veřejnými projekcemi. Žádné získávání binárních příloh, spuštění kódu archivovaného enginu, aktivace hostu, plánování, zápis na zdroj ani změna datové větve.
+
+## Zjištění podle priority
+
+1. **P0.** Od prvního selhání [51681424628](https://github.com/Jasmetk0/squash-engine-archive/actions/runs/51681424628) do [52823642306](https://github.com/Jasmetk0/squash-engine-archive/actions/runs/52823642306) selhalo 16 cyklů Public history po sobě. Oba krajní běhy měly stejnou stopu v závěrečné kontrole veřejnosti. Poslední evidoval 41 stran, 42 požadavků včetně kontroly, 52 175 597 B, kód 3 a 104 nově viděných ID bez publikace v tomto běhu. [#23](https://github.com/Jasmetk0/squash-engine-archive/pull/23) rezervuje obě kontroly při stropu 275. Při 233 spotřebovaných požadavcích zbývá 40 stran. Reálnou obnovu musí prokázat až následný plánovaný běh po rozhodnutí vlastníka. Prověř stáří obou hodin, zachování ID, další stránku a nové neuzavřené pokusy. Skutečná ztráta starých položek není vyčíslena.
+2. **P0.** Podle [přehrání 52853485347](https://github.com/Jasmetk0/squash-engine-archive/actions/runs/52853485347) prošlo 33 snímků history (297 součtů, 272 165 699 B, 37,671 s) a 61 snímků dalších čtyř větví (239 součtů, 135 858 005 B, 19,533 s). Navazující kontroly znovu načetly 129 908 394 B history. Žádný úbytek již viděných ID běhů, 272 změn verzí. V posledním grafu chybí 140 z 25 252 dříve viděných commitů. Dalších 382 připnutých kandidátů je mimo sjednocení. Dostupnost objektů v enginu a příčinu změny viditelnosti to nerozhoduje.
+3. **P0.** Z 1 603 reportů poskytlo 428 celkem 13 431 měření. Úplná veřejná trojice operace, hráči a týden je přítomna u 0 měření. Automaticky srovnatelných 0. Z 447 skupin ramen v Markdown nelze odvodit výkon bez kontextu. Nový registr vyžaduje samostatný důkaz. Ruční příklady nejsou novými automaticky způsobilými dvojicemi.
+4. **P1.** Úplná historie PR #2169 měla 4 669 pozorování a přečetla 407 803 428 B. Původní limit 128 MiB byl nedostatečný. Nový výchozí limit 512 MiB zůstává konečný. Při dalším růstu oddělit průchod vyhledávající revize od druhého průchodu přes nezbytné tabulky, předem ověřit identické pořadí a úplnost. Krátké dotazy dnes používají poslední snímky.
+5. **P1.** [Časově omezený doklad #2493](https://github.com/Jasmetk0/squash-tour-beta/issues/2493#issuecomment-8236989620) odkazuje na artefakt 18282813937, hlášeno 10 541 B s expirací 29. 1. 2027 ve 22:39:09 UTC. K 22:45:15 UTC zaznamenána metadata, samotný ZIP nečten. Zachovat rozdíl mezi dokončenými sezónami a závěrečnou kontrolou. Neúplný interval S0 je hypotéza do ověření dat. Neopakovat kvůli tomu pětisezónní simulaci.
+
+## Kontrola nástrojů a slepá místa
+
+| Oblast | Co bylo ověřeno | Omezení a postup |
+|---|---|---|
+| census, public, dashboard, timeline, merges, topology, runindex, full_runs, audit_public, lookup | Zpětná kontrola grafu, počtů, kontrolních součtů a kontinuity. Syntetická kontrola rozpočtu. | Úplný zdrojový sběr se neopakoval. Dashboard a lookup pracují se starším history. Z 43 655 ID bylo při posledním srovnání 40 000 přímo pozorováno, 3 655 zachováno ze starších snímků. |
+| evidence, daily, discussions, edits, repair_discussions, activity, verify_evidence, attempt_index | Přehrané projekce, vazby pokusů vůči připnuté i poslední verzi, opravená podpora značky REDACTED. | Žádná rekonstrukce skrytých textů. Počty mezi vrstvami nesčítat. Při dalším cyklu doplňovat chybějící a nedokončené páry. |
+| archive_health, history_chain, evidence_chain, history_targets, run_evidence, pr_history, recovery_plan | Oddělené hodiny, kontrola řetězců a identit, vyzkoušen úplný dotaz PR. | Zdraví plánu neodvozovat z existence YAML. Obnova chybějících zdrojových objektů nebyla znovu zkoušena. |
+| benchmark_index, benchmark_readiness, report_context, report_sha_audit, experiments4 a #22 | Reálná kontrola katalogu, původní testy parserů a kombinované testy. | Měření, report a experiment mají různé identity. Offline analýzy původních souborů se neopakovaly. SHA vydání reportu není měřená revize. |
+| project_memory, memory_measure, measure_coverage, nové dotazy | Ověřeno 157 401 řádků v 11 tabulkách, rozpočty a opakovatelnost. [Akceptační sada](ACCEPTANCE8.md). | Opakovaná stránka opět čte tabulky. Při iniciaci úlohy preferovat malý ruční výřez. |
+| archive, vaultgit, git_index, git_trace, ledger, origins3, collector, conversation_store, rescue, urgent, sync_graph a Windows | Původní syntetické testy a dočasné adresáře v CI. | Reálná soukromá aktivace, BitLocker, ACL, přerušené transfery, obsah všech logů, záložní disk a růst po 90 dnech nejsou ověřeny. |
+
+Zkoušky na standardních veřejných runnerech archivu byly jednorázové. Dotazy nad připnutou místní kopií mají síťový rozpočet 0. Přenos Git při pořízení testovacích dat ani čtení konektorem do něj nepatří. Při aktualizaci zachovat oddělené projekce a časové osy. Automatické šíření technických souhrnů ani změnu publikačních pravidel tento kandidát nezavádí.
