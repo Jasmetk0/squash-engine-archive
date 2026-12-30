@@ -1,0 +1,39 @@
+name: Public memory integration sample
+on:
+  push:
+    branches: [audit/phase8-combined-20261230]
+permissions:
+  contents: read
+jobs:
+  sample:
+    if: github.repository == 'Jasmetk0/squash-engine-archive' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Combined offline tests
+        run: python -B -m unittest discover -s tests
+      - name: Pin five archive projections without checkout
+        run: |
+          set -euo pipefail
+          git -c http.followRedirects=false fetch --no-tags --no-recurse-submodules https://github.com/Jasmetk0/squash-engine-archive.git 955c6ad1cc1c16ea8be19f754bd789ee0d5b3c80:refs/remotes/origin/attempts 3cb094cbc0de21108e67c0fa1464dab770fad5a9:refs/remotes/origin/conversations 39d9f8b1f7c21bfc3cd86f0a1960462b9a989cae:refs/remotes/origin/events fbc50fed21e8654ed166d5c5099276d13c08e6e3:refs/remotes/origin/history 91fa674c75601993c5348dc3201f23f55fb17690:refs/remotes/origin/statistics
+      - name: Measure targeted pages
+        run: |
+          python -B measure_memory8.py
+          python -B memory_measure.py
+      - name: Replay anchored snapshots and check known attempts
+        if: always() && !cancelled()
+        run: |
+          python -B - <<'PY'
+          import json, pathlib, history_chain, evidence_chain, benchmark_readiness, pr_history
+          repo = pathlib.Path(".")
+          for fn in (history_chain.audit, evidence_chain.audit, benchmark_readiness.audit):
+              result = fn(repo)
+              summary = {k:v for k,v in result.items() if isinstance(v,(int,float,bool))}
+              print(json.dumps(dict(tool=fn.__module__, **summary)), flush=True)
+          response = pr_history.query(repo, 2169)
+          print(json.dumps(dict(pr_observations=response["evidence"]["coverage"]["observations"],
+                                logical_read=response["evidence"]["logical_bytes_read"])))
+          PY
