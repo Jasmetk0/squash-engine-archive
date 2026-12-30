@@ -12,8 +12,9 @@ from ledger import require
 # Approval is by exact Git blob identity in this trusted code revision.
 # Data files are manually authored. There is deliberately no auto-publish path.
 PINS = {
+    "decisions": "66bbe670399ab9a7755063061660bace091ec45c",
     "five": "d9fc0b13a1d6644ecbbab0b8631cf72c6f590002",
-    "masters": "7d03aaffc71e78be5a3b858d38c3653f2434d0b4",
+    "masters": "e84486d2a1b2911daf07d9bd80ffadbf96560d7d",
     "portable": "4078429bcfb87e028f43e418fdbe2d2800f8f5d8",
     "replay": "9e9353e52e4d25aaf79d4129da9167e28b40501e",
     "storage": "33c37c43c3ba4f7c60cc74899a1855f4f7ccba60",

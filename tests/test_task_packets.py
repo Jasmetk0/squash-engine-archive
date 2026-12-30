@@ -70,3 +70,32 @@ class TaskPackets(unittest.TestCase):
         self.assertFalse(tasks.query(topic="storage", target_sha=sample["lab_sha"])["items"])
         self.assertFalse(tasks.query(topic="storage",
                                      target_sha=sample["source_url"].split("/")[-1])["items"])
+
+    def test_reference_controls(self):
+        import acceptance8
+        for topic, (_, stamp) in acceptance8.CASES.items():
+            packet, n = acceptance8.current(topic, stamp, False)
+            stats = acceptance8.score(topic, packet, n)
+            self.assertEqual(stats["complete"], 4)
+            self.assertEqual(stats["contradictions"], 0)
+            self.assertEqual(stats["future"], 0)
+            self.assertFalse(acceptance8.current(topic, stamp, True)[0]["items"])
+        self.assertFalse(tasks.query(topic="decisions", as_of="2026-12-29T07:06:03Z")["items"])
+        self.assertFalse(tasks.query(topic="five", focus="s5", as_of=CUT)["items"])
+
+    def test_cli_and_previous_scope(self):
+        from contextlib import redirect_stdout
+        import io
+        import json
+        import sys
+        stream = io.TextIOWrapper(io.BytesIO(), encoding="utf-8")
+        args = ["project_memory.py", "packet", "--topic", "five", "--as-of", EARLY]
+        with patch.object(sys, "argv", args), redirect_stdout(stream):
+            m.main()
+        token = json.loads(stream.buffer.getvalue())["evidence"]["packet_id"]
+        args = ["project_memory.py", "refresh-packet", "--topic", "five",
+                "--as-of", CUT, "--previous", token]
+        stream = io.TextIOWrapper(io.BytesIO(), encoding="utf-8")
+        with patch.object(sys, "argv", args), redirect_stdout(stream):
+            m.main()
+        self.assertEqual([x["id"] for x in json.loads(stream.buffer.getvalue())["items"]], ["s3", "s4"])
