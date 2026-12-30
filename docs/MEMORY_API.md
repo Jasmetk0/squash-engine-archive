@@ -38,7 +38,7 @@ Volání `project_memory.py code --symbol score --limit 3` vyžaduje sestavený 
 
 ## Reprodukovatelné měření
 
-Spusť `python -B memory_measure.py` v kopii archivu s aktuálními čtyřmi referencemi. Pořadí scénářů je PR 2169, balíček pro PR 2169, den 5. října 2026, běh 23940300387, přepisy větví, operace save, zavřená nesloučená PR a pokrytí. `input_bytes` měří úplné TSV příslušných tabulek. `output_bytes` měří přenositelný JSON první stránky včetně LF. Pole `more` upozorňuje na pokračování. `load_us` zahrnuje místní Git, ověření dat a přípravu snímku, `query_us` výběr a serializaci. Jde o bajty, bez převodu na tokeny. Výběr výrazně omezuje objem předávaných dat. Místní proces stále načítá potřebné tabulky celé.
+Spusť `python -B memory_measure.py` v kopii archivu s aktuálními pěti referencemi. Pořadí scénářů je PR 2169, balíček pro PR 2169, den 5. října 2026, běh 23940300387, přepisy větví, operace save, zavřená nesloučená PR a pokrytí. `input_bytes` měří úplné TSV příslušných tabulek. `output_bytes` měří přenositelný JSON první stránky včetně LF. Pole `more` upozorňuje na pokračování. `load_us` zahrnuje místní Git, ověření dat a přípravu snímku, `query_us` výběr a serializaci. Jde o bajty, bez převodu na tokeny. Výběr výrazně omezuje objem předávaných dat. Místní proces stále načítá potřebné tabulky celé.
 
 ## Předchozí pokusy Actions
 
@@ -67,3 +67,51 @@ Příkaz `python -B attempt_index.py verify` anonymně načte oba veřejné inde
 | Pokrytí, prvních 10 položek | 13 685 899 | 2 173 | 96,932 | 0,234 |
 
 Velikosti nejsou počty tokenů. Dotaz vybere omezenou podmnožinu dat. Místní proces načítá i celé vybrané tabulky. Při používání webového Worku lze požádat o příslušný veřejný balíček pro konkrétní číslo PR a limit bajtů. Bez přístupu ke spustitelnému prostředí může Work použít konektor GitHub a přečíst přímo záznamy v datových větvích. Soukromé indexy, nezkrácené balíky ani přihlašovací údaje do chatu neposílej.
+
+## Project Memory 2.0
+
+Pro rychlou práci bez instalace začni [výběrem veřejného balíčku](../packets/README.md). V důvěryhodném checkoutu archivu fungují tyto příkazy i bez datových větví.
+
+~~~sh
+python -B project_memory.py task --topic replay --focus sets
+python -B project_memory.py packet --topic masters --as-of 2026-12-29T07:06:03Z
+python -B project_memory.py task --topic workers --target-sha ecdf78ffa25f32352c27218dd91f1fd3f3369db0
+python -B project_memory.py task --topic five --as-of 2026-12-30T22:29:32Z --limit 20 --budget 8192
+python -B project_memory.py task --topic five --as-of 2026-12-30T22:29:32Z --known-by 2026-12-30T22:29:32Z
+~~~
+
+`--as-of` je horní mez času zdroje, jinak aktuální UTC. Výchozí režim je zpětná rekonstrukce, pozdější přezkoumání ukazuje `reviewed_later`. Přidáním `--known-by` omezíš i datum ručního přezkoumání. Dostupnost archivu k danému okamžiku navíc vyžaduje kontrolu dobového Git commitu. Pro samostatnou historickou přejímku použij stejnou hodnotu obou mezí a dobovou kopii archivu. Přítomnost commitu v dnešní historii nedokazuje jeho tehdejší zveřejnění.
+
+`--focus` je přesné ID v souboru. `--target-sha` vyžaduje uvedený commit enginu. Neznámou revizi ani SHA publikace nepřiřazuje. Výsledek bez shod nedokládá neexistenci, chybu ani přijetí změny. U vybraného výřezu zkontroluj i celé téma, zejména související neúspěchy. `limits` a `failed_gates` platí pro celou aktuální selekci, i když se první stránka zkrátí. `age_s` měří stáří k řezu. `older_than_day` je mechanická hranice přes 86 400 sekund, nikoli výrok o platnosti nebo provozní lhůtě.
+
+### Přírůstková aktualizace
+
+Po poslední stránce ulož `evidence.packet_id` a SHA archivu. Identifikátor váže obsah, pořadí a rozsah předchozích položek. V novější důvěryhodné revizi archivu použij stejné téma a filtry. Příklad v PowerShellu je reprodukovatelný také na jedné nové revizi.
+
+~~~powershell
+$old = python -B project_memory.py task --topic five --as-of 2026-12-30T22:29:32Z --limit 20 --budget 8192 | ConvertFrom-Json
+python -B project_memory.py refresh-packet --topic five --previous $old.evidence.packet_id --as-of 2026-12-30T22:39:15Z
+~~~
+
+Přírůstek obsahuje nové položky za přesně ověřeným prefixem. Při opravě, změně pořadí, odebrání záznamu nebo nekompatibilním filtru dotaz skončí bez výpisu. Obnov celý výběr. Při stejných položkách je přírůstek prázdný. Přepočítej stáří předchozích položek k novému času i v tomto případě. Program vždy přečte jeden malý místní soubor. Přírůstkový je výstup. Kurzor další stránky se kontroluje proti výběru a snímku. Nenahrazuje token posledního přijatého balíčku.
+
+### Dotazy nad veřejnými indexy
+
+Po načtení pěti referencí výše můžeš pokračovat následujícími příkazy.
+
+~~~sh
+python -B project_memory.py context --number 2169 --budget 8192
+python -B project_memory.py context --subsystem replay
+python -B project_memory.py context --sha a67574fa6f28b89820ff3126b68d9f07d05cae7f
+python -B project_memory.py experiments --field operation=save
+python -B project_memory.py periods --group week --subsystem storage
+python -B measure_memory8.py
+~~~
+
+Původní `packet --number` zůstává dostupný. `context` přijímá právě jeden klíč. Číslo spojuje PR či Issue, diskuse a události. Jen hlavička PR, skutečné merge SHA nebo ruční doklad zakládají vazbu na revizi. Vyhledání přes SHA nerozšiřuje dotaz na jiné revize téhož PR. Stejné SHA může patřit více PR. Pokus musí odpovídat číslu běhu, workflow a hlavičce. Neznámé logy se nedopočítávají. Počty chybějících pokusů platí vůči číslu posledního pozorovaného pokusu, zvlášť se hlásí řádky mimo očekávaný rozsah. Přítomnost commitu v grafu všech větví nedokládá přijetí.
+
+`task_topics` doporučuje navazující témata, nikoli další prokázanou vazbu. Všechny tři nové indexové dotazy v CLI počítají stáří pozorování v sekundách. Pro opakování zadej `--age-at` s pevným UTC za posledním pozorováním. Staré veřejné dotazy tuto volbu podporují též. Čas zobrazení nefiltruje historii. Změnu času pozorování mezi zdroji sleduj vždy přímo v evidence. Úplná [historie PR](PR_HISTORY.md) je nákladnější. [Experimenty](CATALOG8.md) odlišují kontrolované výroky od řádků měření a [období](PERIODS8.md) přiznávají hranice přiřazení k subsystému.
+
+### Údržba a soukromí
+
+Všechny veřejné soubory v packets jsou ručně upravené a kontrolované. Přidání vyžaduje revizi polí, veřejného původu a přesného Git blobu v PINS. Zdrojové texty, cesty, neveřejné sestavy, osobní údaje, logy, obsah příloh a chráněná sportovní data nepřebírej. Při změně publikační politiky nejprve předlož návrh vlastníkovi. Nenapojuj automatický export ani privátní index. Zveřejněné označení chyby v experimentu nedokazuje chybu při běžné hře.

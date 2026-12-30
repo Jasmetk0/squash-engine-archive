@@ -5,6 +5,10 @@ Historie vývoje [Squash Enginu](https://github.com/Jasmetk0/squash-tour-beta) s
 [Veřejné snímky](https://github.com/Jasmetk0/squash-engine-archive/tree/history) · [Stáhnout dashboard](https://github.com/Jasmetk0/squash-engine-archive/raw/refs/heads/history/index.html) · [Expirace v UTC](https://github.com/Jasmetk0/squash-engine-archive/blob/history/expiry.tsv) · [Běhy archivace](https://github.com/Jasmetk0/squash-engine-archive/actions/workflows/history.yml)
 
 
+## Paměť pro vývojáře
+
+[Začít bez Pythonu](packets/README.md) · [Project Memory API](docs/MEMORY_API.md) · [Experimenty](docs/CATALOG8.md) · [Analytika období](docs/PERIODS8.md) · [Stav dat](docs/AUDIT8.md) · [Přejímka](docs/ACCEPTANCE8.md)
+
 ## Druhá etapa
 
 [Urgentní stažení ve Windows](windows/URGENT.md) · [Prioritní běhy](windows/PRIORITY.md) · [Metodika a dotazy](docs/ARCHIVE_PHASE_2.md)

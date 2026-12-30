@@ -13,7 +13,7 @@ from ledger import require
 # Data files are manually authored. There is deliberately no auto-publish path.
 PINS = {
     "decisions": "66bbe670399ab9a7755063061660bace091ec45c",
-    "five": "334e65b0643ad38f19ea73e539bde8bedcaf88a5",
+    "five": "dbc735eb5d7e49a0b558e48f5d588ed6a838f606",
     "masters": "e84486d2a1b2911daf07d9bd80ffadbf96560d7d",
     "portable": "4078429bcfb87e028f43e418fdbe2d2800f8f5d8",
     "replay": "9e9353e52e4d25aaf79d4129da9167e28b40501e",
@@ -22,7 +22,7 @@ PINS = {
 }
 ROOT = Path(__file__).resolve().parent / "packets"
 BASE = "https://github.com/Jasmetk0/squash-tour-beta/"
-SOURCE = re.compile(re.escape(BASE) + r"(?:issues/[1-9][0-9]*#issuecomment-[1-9][0-9]*|commit/[a-f0-9]{40}|actions/runs/[1-9][0-9]*/job/[1-9][0-9]*)")
+SOURCE = re.compile(re.escape(BASE) + r"(?:issues/[1-9][0-9]*#issuecomment-[1-9][0-9]*|commit/[a-f0-9]{40}|actions/runs/[1-9][0-9]*/(?:job|artifacts)/[1-9][0-9]*)")
 
 
 def seconds(end, start):
@@ -99,12 +99,6 @@ def query(*, topic, as_of=None, known_by=None, target_sha=None, focus=None, prev
                     mode="review_cut" if known_by else "retrospective_source_cut",
                     live_state="unknown", network_requests=0, prefix_count=start,
                     packet_id=marker(scope, visible), empty_means="no_eligible_evidence")
-    # A short first page must not hide a later negative gate in this same cut.
-    evidence["limits"] = sorted({item["limit"] for item in visible})
-    evidence["failed_gates"] = [item["id"] for item in visible
-                                if item["facts"].get("gate") == "failed"
-                                or item["facts"].get("status") == "failure"]
-
     def rows(offset):
         for row in visible[start + offset:]:
             age = seconds(cutoff, row["source_at"])

@@ -116,3 +116,11 @@ class TaskPackets(unittest.TestCase):
         self.assertEqual(page["evidence"]["failed_gates"], ["totals", "job"])
         self.assertTrue(page["next"])
         self.assertFalse(tasks.query(topic="five", as_of=CUT)["evidence"]["failed_gates"])
+
+    def test_second_delta_does_not_promote_hypothesis(self):
+        middle = tasks.query(topic="five", as_of="2026-12-30T22:39:15Z", budget=8192, limit=20)
+        late = tasks.query(topic="five", as_of="2026-12-30T22:45:15Z",
+                           previous=middle["evidence"]["packet_id"])
+        self.assertEqual([x["id"] for x in late["items"]], ["review", "expiry"])
+        self.assertIsNone(late["items"][0]["facts"]["s0_complete"])
+        self.assertEqual(late["items"][1]["facts"]["retained_bytes"], 0)
