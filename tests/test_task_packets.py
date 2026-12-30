@@ -99,3 +99,14 @@ class TaskPackets(unittest.TestCase):
         with patch.object(sys, "argv", args), redirect_stdout(stream):
             m.main()
         self.assertEqual([x["id"] for x in json.loads(stream.buffer.getvalue())["items"]], ["s3", "s4"])
+
+    def test_late_fifth_season_and_job_are_separate(self):
+        old = tasks.query(topic="five", as_of=CUT, budget=8192, limit=20)
+        self.assertEqual(len(old["items"]), 6)
+        delta = tasks.query(topic="five", as_of="2026-12-30T22:39:15Z",
+                            previous=old["evidence"]["packet_id"])
+        self.assertEqual([x["id"] for x in delta["items"]], ["s5", "totals", "job"])
+        self.assertEqual(delta["items"][0]["facts"]["wall_s"], 610.2)
+        self.assertEqual(delta["items"][2]["facts"]["status"], "failure")
+        self.assertIsNone(delta["items"][2]["facts"]["cause"])
+        self.assertEqual(tasks.query(topic="five", as_of=CUT, focus="job")["items"], [])

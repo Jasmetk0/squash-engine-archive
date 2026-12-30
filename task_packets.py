@@ -13,7 +13,7 @@ from ledger import require
 # Data files are manually authored. There is deliberately no auto-publish path.
 PINS = {
     "decisions": "66bbe670399ab9a7755063061660bace091ec45c",
-    "five": "d9fc0b13a1d6644ecbbab0b8631cf72c6f590002",
+    "five": "334e65b0643ad38f19ea73e539bde8bedcaf88a5",
     "masters": "e84486d2a1b2911daf07d9bd80ffadbf96560d7d",
     "portable": "4078429bcfb87e028f43e418fdbe2d2800f8f5d8",
     "replay": "9e9353e52e4d25aaf79d4129da9167e28b40501e",
@@ -22,7 +22,7 @@ PINS = {
 }
 ROOT = Path(__file__).resolve().parent / "packets"
 BASE = "https://github.com/Jasmetk0/squash-tour-beta/"
-SOURCE = re.compile(re.escape(BASE) + r"(?:issues/[1-9][0-9]*#issuecomment-[1-9][0-9]*|commit/[a-f0-9]{40})")
+SOURCE = re.compile(re.escape(BASE) + r"(?:issues/[1-9][0-9]*#issuecomment-[1-9][0-9]*|commit/[a-f0-9]{40}|actions/runs/[1-9][0-9]*/job/[1-9][0-9]*)")
 
 
 def seconds(end, start):
