@@ -302,14 +302,21 @@ class Parser(argparse.ArgumentParser):
 def main():
     parser = Parser(description=__doc__, allow_abbrev=False)
     parser.add_argument("topic", choices=[*TABLES, "packet", "coverage", "unmerged", "code",
-                                          "context", "periods", "experiments"])
+                                          "context", "periods", "experiments", "task", "refresh-packet"])
     for key in ("number", "run", "limit", "budget", "comparable"):
         parser.add_argument("--" + key, type=int, default={"limit":5, "budget":4096}.get(key))
     for key in ("sha", "field", "since", "until", "path", "symbol", "cursor", "group", "subsystem"):
         parser.add_argument("--" + key)
+    parser.add_argument("--topic", dest="task_topic")
+    for option in ("as-of", "known-by", "target-sha", "focus", "previous"):
+        parser.add_argument("--" + option)
     params = {k:v for k,v in vars(parser.parse_args()).items() if v is not None}
     topic = params.pop("topic")
-    if topic == "context":
+    if topic in ("task", "refresh-packet") or (topic == "packet" and "task_topic" in params):
+        import task_packets
+        require(topic != "refresh-packet" or "previous" in params)
+        result = task_packets.query(topic=params.pop("task_topic"), **params)
+    elif topic == "context":
         import context8
         result = context8.query(**params)
     elif topic == "periods":
