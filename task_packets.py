@@ -99,6 +99,12 @@ def query(*, topic, as_of=None, known_by=None, target_sha=None, focus=None, prev
                     mode="review_cut" if known_by else "retrospective_source_cut",
                     live_state="unknown", network_requests=0, prefix_count=start,
                     packet_id=marker(scope, visible), empty_means="no_eligible_evidence")
+    # A short first page must not hide a later negative gate in this same cut.
+    evidence["limits"] = sorted({item["limit"] for item in visible})
+    evidence["failed_gates"] = [item["id"] for item in visible
+                                if item["facts"].get("gate") == "failed"
+                                or item["facts"].get("status") == "failure"]
+
     def rows(offset):
         for row in visible[start + offset:]:
             age = seconds(cutoff, row["source_at"])

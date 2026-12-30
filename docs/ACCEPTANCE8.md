@@ -6,6 +6,8 @@ Kandidát ke kontrole vlastníkem, 30. 12. 2026 UTC. [Rozcestník pro agenty](..
 
 Samostatný agent bez předchozí konverzace dostal šest otázek a jen názvy šesti souborů z [fe50d4e](https://github.com/Jasmetk0/squash-engine-archive/tree/fe50d4ed51afd541c14743d2d0e35dc1accc706b/packets). Šest čtení GitHubem, 13 614 B obsahu, bez přístupu k enginu, originálům a Pythonu. Odpověděl správně na všech šest níže uvedených hlavních rozlišení a uvedl zdrojové identifikátory. Zdroje sám znovu neověřoval. Při otázce na Master správně vyloučil dva pozdější záznamy, které však viděl. Proto je tato otázka zatížená rizikem prozrazení novějších informací. Po zkoušce byly tyto položky odděleny, údaj o nastavované veličině zpřesněn a přibyl strojový test časových mezí.
 
+Druhé nezávislé čtení [d9c21d6](https://github.com/Jasmetk0/squash-engine-archive/tree/d9c21d6d9ce3ad124cb7044118f44c384fb5eba6/packets) zahrnovalo rozcestník, five a masters ve třech dotazech o 12 098 B. Všech 14 kontrolovaných hodnot stáří souhlasilo. Historický Master již neobsahoval D3A ani D4A. Čtenář oddělil chybějící S5 ve 22:29:32 UTC od později zaznamenané sezóny a neúspěšného jobu ve 22:45:15 UTC. Záznam o příčině chyby zůstal hypotézou. Tentýž agent už předchozí verzi viděl, proto tato kontrola nenahrazuje nezávislou slepou přejímku koordinátorem.
+
 ## Sada 24 technických otázek
 
 Každá skupina odpovídá jednomu praktickému předání. V každé řádce se samostatně hodnotí čtyři otázky. Pořadí odpovídá EXPECTED. Přímý odkaz na zdroj, verzi komentáře či blob a dvojice čísel řádků jsou v odkazovaných JSON souborech. Časy řezu jsou UTC.

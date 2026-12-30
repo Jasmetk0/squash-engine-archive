@@ -124,3 +124,16 @@ class TaskPackets(unittest.TestCase):
         self.assertEqual([x["id"] for x in late["items"]], ["review", "expiry"])
         self.assertIsNone(late["items"][0]["facts"]["s0_complete"])
         self.assertEqual(late["items"][1]["facts"]["retained_bytes"], 0)
+
+    def test_latest_cut_on_short_pages(self):
+        opts = dict(topic="five", limit=1, as_of="2026-12-30T22:45:15Z")
+        page = tasks.query(**opts)
+        expected = ["totals", "job", "review"]
+        for index in range(11):
+            self.assertEqual(page["evidence"]["failed_gates"], expected)
+            self.assertEqual(len(page["items"]), 1)
+            if index < 10:
+                self.assertIsNotNone(page["next"])
+                page = tasks.query(cursor=page["next"], **opts)
+        self.assertIsNone(page["next"])
+        self.assertIn("packet_id", page["evidence"])
