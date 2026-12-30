@@ -1,0 +1,55 @@
+name: Phase 8 controlled retrieval
+on:
+  push:
+    branches: [audit/phase8-acceptance-20261230]
+permissions:
+  contents: read
+jobs:
+  sample:
+    if: github.repository == 'Jasmetk0/squash-engine-archive' && github.event.repository.private == false
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2022]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Combined focused tests with PR 22 and 23
+        shell: bash
+        run: |
+          cd tests
+          PYTHONPATH=.. python -B -m unittest test_memory4 test_cross_index test_history_budget test_markdown_context test_context8 test_engineering_periods test_experiment_catalog test_task_packets
+      - name: Fixed archive data only
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          git -c http.followRedirects=false fetch --no-tags --no-recurse-submodules https://github.com/Jasmetk0/squash-engine-archive.git 955c6ad1cc1c16ea8be19f754bd789ee0d5b3c80:refs/remotes/origin/attempts 3cb094cbc0de21108e67c0fa1464dab770fad5a9:refs/remotes/origin/conversations 39d9f8b1f7c21bfc3cd86f0a1960462b9a989cae:refs/remotes/origin/events fbc50fed21e8654ed166d5c5099276d13c08e6e3:refs/remotes/origin/history 91fa674c75601993c5348dc3201f23f55fb17690:refs/remotes/origin/statistics c29844361c4f60d9cedf2d1cc9e362092c1129f2
+          mkdir "$RUNNER_TEMP/old"
+          git archive c29844361c4f60d9cedf2d1cc9e362092c1129f2 | tar -xf - -C "$RUNNER_TEMP/old"
+          cp acceptance8.py "$RUNNER_TEMP/old/"
+      - name: Compare original and time-filtered API outputs
+        if: runner.os == 'Linux'
+        run: |
+          python -B "$RUNNER_TEMP/old/acceptance8.py" original
+          python -B acceptance8.py retrospective
+          python -B acceptance8.py strict
+          python -B measure_memory8.py
+      - name: Cross-check CLI including transfer from earlier packet
+        if: runner.os == 'Linux'
+        run: |
+          python -B - <<'PY'
+          import json, subprocess, sys
+          def query(*args):
+              return subprocess.check_output([sys.executable, "-B", "project_memory.py", *args])
+          old = query("task","--topic","five","--as-of","2026-12-30T22:29:32Z","--limit","20","--budget","8192")
+          token = json.loads(old)["evidence"]["packet_id"]
+          delta = query("refresh-packet","--topic","five","--previous",token)
+          new = query("task","--topic","five","--limit","20","--budget","8192")
+          assert [x["id"] for x in json.loads(delta)["items"]] == ["s5","totals","job"]
+          print(json.dumps(dict(old_bytes=len(old),delta_bytes=len(delta),full_bytes=len(new))))
+          for args in [("context","--number","2169"), ("periods","--group","week"), ("experiments","--field","operation=save")]:
+              assert json.loads(query(*args))["items"]
+          PY

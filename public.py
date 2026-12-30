@@ -61,6 +61,14 @@ def html(data, counts, graph, deadlines=(), runstats=None):
     return dashboard._page(body + plots + progress + upcoming + '<div class="grid">' + graph_panel+stats+'</div>', True)
 
 
+def collect_runs(client, previous, output):
+    # One identity read inside collect(), one final public-source attestation
+    # after Git restore. Keep the existing hard ceiling and stop conditions.
+    pages = min(48, client.limit - client.requests - 2)
+    census.check(pages >= 2 and not client.stop, 3)
+    return runindex.collect(client, previous, output, pages=pages)
+
+
 def build(out):
     client=census.Client(os.environ.get("GITHUB_TOKEN"))
     index=census.PublicIndex()
@@ -81,7 +89,7 @@ def build(out):
     previous=out.parent/"previous.tsv"
     if not previous.exists():
         previous=None
-    runstats=runindex.collect(client,previous,out/"runs.tsv",pages=48)
+    runstats=collect_runs(client,previous,out/"runs.tsv")
     print(json.dumps(runstats),flush=True)
     with tempfile.TemporaryDirectory() as work:
         root=Path(work)
