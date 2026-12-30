@@ -41,7 +41,7 @@ METRICS = ({value[0] for value in bench.FIELDS.values()}
               "b_cpu", "instrumented_cumulative"})
 WORDS = {
     "kind": {"pr", "issue", "branch", "buuk", "pull_head", "pull_merge", "tag", "other"} | set(discussions.KINDS),
-    "state": {"open", "closed", "merged", "RESOLVED", "UNRESOLVED", "RECORDED"}
+    "state": {"open", "closed", "merged", "RESOLVED", "UNRESOLVED", "RECORDED", "REDACTED"}
              | set().union(*discussions.STATES.values()),
     "group": set(activity.CONFIG),
     "type": activity.FEED | activity.TYPES | activity.ISSUE | {"other"},
@@ -301,14 +301,25 @@ class Parser(argparse.ArgumentParser):
 
 def main():
     parser = Parser(description=__doc__, allow_abbrev=False)
-    parser.add_argument("topic", choices=[*TABLES, "packet", "coverage", "unmerged", "code"])
-    for key in ("number", "run", "limit", "budget"):
+    parser.add_argument("topic", choices=[*TABLES, "packet", "coverage", "unmerged", "code",
+                                          "context", "periods", "experiments"])
+    for key in ("number", "run", "limit", "budget", "comparable"):
         parser.add_argument("--" + key, type=int, default={"limit":5, "budget":4096}.get(key))
-    for key in ("sha", "field", "since", "until", "path", "symbol", "cursor"):
+    for key in ("sha", "field", "since", "until", "path", "symbol", "cursor", "group", "subsystem"):
         parser.add_argument("--" + key)
     params = {k:v for k,v in vars(parser.parse_args()).items() if v is not None}
     topic = params.pop("topic")
-    result = code(**params) if topic == "code" else query(topic, **params)
+    if topic == "context":
+        import context8
+        result = context8.query(**params)
+    elif topic == "periods":
+        import engineering_periods
+        result = engineering_periods.query(**params)
+    elif topic == "experiments":
+        import experiment_catalog
+        result = experiment_catalog.query(**params)
+    else:
+        result = code(**params) if topic == "code" else query(topic, **params)
     sys.stdout.buffer.write(encode(result))
 
 
