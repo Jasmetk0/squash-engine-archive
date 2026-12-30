@@ -186,11 +186,22 @@ def filter_pair(field):
     return key, value
 
 
+def topics(number, subsystem):
+    # Discovery hints only. These are not new observations or proof of a link.
+    by_number = {2476: ("masters", "decisions", "portable", "five"), 2466: ("masters",),
+                 2188: ("masters",), 2492: ("workers",), 2489: ("storage",), 2493: ("five",),
+                 2412: ("five",), 2480: ("replay",), 2488: ("replay",)}
+    by_scope = {"storage": ("storage",), "scheduling": ("workers",), "replay": ("replay",),
+                "performance": ("five", "workers", "storage"), "fax": ("five", "decisions"),
+                "portable": ("portable",)}
+    return by_scope.get(subsystem, by_number.get(number, ()))
+
+
 def query(*, number=None, sha=None, subsystem=None, comparable=None, field=None, limit=5,
-          budget=4096, cursor=None, snapshot=None):
+          budget=4096, cursor=None, snapshot=None, age_at=None):
     key, value = filter_pair(field)
     selected = related(number, sha, subsystem)
-    evidence = dict(ledger_sha256=digest(), network_requests=0,
+    evidence = dict(task_topics=topics(number, subsystem), ledger_sha256=digest(), network_requests=0,
                     originals="not_assessed", comparison="context_match_only")
     extra = ()
     if comparable is not None:
@@ -215,4 +226,4 @@ def query(*, number=None, sha=None, subsystem=None, comparable=None, field=None,
 
     filters = [number, sha, subsystem, comparable, field]
     return memory.page("experiments", evidence, filters, lambda n: islice(items(), n, None),
-                       limit, budget, cursor)
+                       limit, budget, cursor, age_at)

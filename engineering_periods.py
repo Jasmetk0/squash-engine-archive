@@ -96,7 +96,7 @@ def _result(key, data, subsystem, revision):
 
 
 def query(*, since=None, until=None, group="month", subsystem=None,
-          limit=5, budget=4096, cursor=None, snapshot=None):
+          limit=5, budget=4096, cursor=None, snapshot=None, age_at=None):
     """Report only the observed intersection. All project counters remain global."""
     require(group in ("month", "week", "interval"))
     scopes = set(METRIC_SCOPES) | (memory.WORDS["operation"] - {"unspecified"})
@@ -132,4 +132,4 @@ def query(*, since=None, until=None, group="month", subsystem=None,
             yield _result(key, groups[key], subsystem, revision)
 
     return memory.page("periods", sources, [since, until, group, subsystem],
-                       rows, limit, budget, cursor)
+                       rows, limit, budget, cursor, age_at)

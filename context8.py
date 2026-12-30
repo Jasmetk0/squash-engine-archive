@@ -124,7 +124,7 @@ def selected(number=None, sha=None, subsystem=None):
 
 
 def query(*, number=None, sha=None, subsystem=None, limit=5, budget=4096,
-          cursor=None, snapshot=None):
+          cursor=None, snapshot=None, age_at=None):
     require(sum(v is not None for v in (number, sha, subsystem)) == 1)
     records = list(catalog.related(number, sha, subsystem))
     numbers = {str(number): None} if number is not None else {}
@@ -142,7 +142,7 @@ def query(*, number=None, sha=None, subsystem=None, limit=5, budget=4096,
     for name, source in sources.items():
         require(memory.SHA.fullmatch(source["snapshot"]) and source["file"] == name + ".tsv")
         memory.utc(source["observed_at"])
-    sources.update(catalog_sha256=catalog.digest(), completeness="unknown",
+    sources.update(task_topics=catalog.topics(number, subsystem), catalog_sha256=catalog.digest(), completeness="unknown",
                    private_originals="not_accessed", network_requests=0)
     primary = []
     for item, roles in roots(snap, numbers, sha):
@@ -167,4 +167,4 @@ def query(*, number=None, sha=None, subsystem=None, limit=5, budget=4096,
             matching(snap, "events", "number", identities))
         return islice(groups, offset, None)
 
-    return memory.page("context", sources, [number, sha, subsystem], rows, limit, budget, cursor)
+    return memory.page("context", sources, [number, sha, subsystem], rows, limit, budget, cursor, age_at)

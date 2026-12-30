@@ -110,3 +110,9 @@ class TaskPackets(unittest.TestCase):
         self.assertEqual(delta["items"][2]["facts"]["status"], "failure")
         self.assertIsNone(delta["items"][2]["facts"]["cause"])
         self.assertEqual(tasks.query(topic="five", as_of=CUT, focus="job")["items"], [])
+
+    def test_short_first_page_does_not_hide_gate(self):
+        page = tasks.query(topic="five", limit=1, as_of="2026-12-30T22:39:15Z")
+        self.assertEqual(page["evidence"]["failed_gates"], ["totals", "job"])
+        self.assertTrue(page["next"])
+        self.assertFalse(tasks.query(topic="five", as_of=CUT)["evidence"]["failed_gates"])

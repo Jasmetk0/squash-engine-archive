@@ -47,3 +47,14 @@ class CrossIndex(unittest.TestCase):
             snap.data["timeline"] = lines
             with self.assertRaises((ValueError, census.Gap)):
                 m.query("packet", number=1, snapshot=snap)
+
+    def test_age_is_presentation_only(self):
+        sources = {"runs": dict(observed_at=STAMP)}
+        def rows(offset):
+            yield from [{"table": "runs"}] * (2-offset)
+        first = m.page("runs", sources, [], rows, limit=1, age_at=STAMP)
+        last = m.page("runs", sources, [], rows, limit=1, cursor=first["next"], age_at=LATER)
+        self.assertEqual(last["evidence"]["runs"]["age_s"], 86400)
+        self.assertNotIn("age_s", sources["runs"])
+        with self.assertRaises(ValueError):
+            m.age_seconds(STAMP, LATER)

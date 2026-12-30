@@ -86,3 +86,12 @@ class Context(unittest.TestCase):
                 snap.data["conversations"].append(f"7\tissue\t1\t0\t42\tOPEN\t{T}\t0")
             with self.subTest(case=case), self.assertRaises(ValueError):
                 context8.query(number=7, snapshot=snap, limit=1)
+
+    def test_age_and_topic_pointer(self):
+        result = context8.query(number=7, snapshot=snapshot(), age_at="2026-03-02T00:00:00Z",
+                                budget=8192, limit=20)
+        self.assertEqual(result["evidence"]["runs"]["age_s"], 86400)
+        prior, = [x for x in result["items"] if x["table"] == "attempts"]
+        self.assertEqual(prior["age_s"], 86400)
+        empty = context8.query(number=2493, snapshot=snapshot())
+        self.assertEqual(empty["evidence"]["task_topics"], ("five",))
