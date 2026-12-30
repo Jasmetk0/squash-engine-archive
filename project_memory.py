@@ -124,7 +124,12 @@ class Snapshot:
 
     @staticmethod
     def blob(sha, name):
-        return _git(Path.cwd(), "cat-file", "blob", sha + ":" + name)
+        spec = sha + ":" + name
+        size = int(_git(Path.cwd(), "cat-file", "-s", spec))
+        require(0 <= size < 40 * 1024**2)
+        raw = _git(Path.cwd(), "cat-file", "blob", spec)
+        require(len(raw) == size)
+        return raw
 
     def checked(self, sha, manifest, name):
         raw = self.blob(sha, name)
@@ -138,6 +143,18 @@ class Snapshot:
             cols = line.split("\t")
             require(len(fields) == len(cols))
             yield i, dict(zip(fields, cols))
+
+
+def root_revisions(row):
+    """Reject malformed lifecycle data before using SHA as a join key."""
+    validate("timeline", row)
+    parsed = timeline.Row.parse("\t".join(row.values()) + "\n")
+    result = {}
+    for value, role in ((parsed.head_sha, "pr_head"), (parsed.merge_sha, "actual_merge")):
+        if value != "-":
+            require(value != "0" * 40 and parsed.kind == "pr")
+            result.setdefault(value, set()).add(role)
+    return result
 
 
 def selected(topic):
@@ -202,6 +219,7 @@ def query(topic, *, number=None, sha=None, run=None, since=None, until=None, fie
 
     def rows(offset):
         linked = set()
+        found = False
         for name in names:
             if topic == "coverage":
                 if offset:
@@ -216,7 +234,9 @@ def query(topic, *, number=None, sha=None, run=None, since=None, until=None, fie
                     if row["number"] != str(number):
                         continue
                     if topic == "packet" and name == "timeline":
-                        linked = {h for h in (row["head_sha"], row["merge_sha"]) if SHA.fullmatch(h)}
+                        require(not found)
+                        found = True
+                        linked = set(root_revisions(row))
                 if topic == "packet" and name in ("runs", "benchmarks"):
                     if row.get("head_sha", row.get("commit_sha")) not in linked:
                         continue

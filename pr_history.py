@@ -28,6 +28,7 @@ class Cut:
     sha: str
     observed_at: str
     files: dict
+    runs_observed_at: str | None = None
 
 
 def rows(cut, name):
@@ -47,7 +48,8 @@ def rows(cut, name):
 def evidence(cut, name, line, record, links):
     memory.validate(name, record)
     require(objects.oid(cut.sha))
-    return dict(branch=cut.branch, snapshot=cut.sha, observed_at=memory.utc(cut.observed_at),
+    stamp = cut.runs_observed_at if name == "runs" and cut.runs_observed_at else cut.observed_at
+    return dict(branch=cut.branch, snapshot=cut.sha, observed_at=memory.utc(stamp),
                 table=name, line=line, links=sorted(links), record=record)
 
 
@@ -156,12 +158,13 @@ def load(archive, max_snapshots, max_bytes):
             stamp = memory.utc(meta.get("finish") or meta.get("finished_at"))
             tables = {name+".tsv": files[name+".tsv"] for name in names
                       if name+".tsv" in files}
-            cuts.append(Cut(branch, sha, stamp, tables))
+            clock = memory.utc(meta["runs_finished_at"]) if "runs_finished_at" in meta else None
+            cuts.append(Cut(branch, sha, stamp, tables, clock))
     return cuts, tips, reader.bytes
 
 
 def query(archive, number, *, limit=5, budget=8192, cursor=None,
-          max_snapshots=128, max_bytes=128*1024**2):
+          max_snapshots=128, max_bytes=512*1024**2):
     require(type(number) is int and 0 < number < 10**19)
     cuts, tips, size = load(archive, max_snapshots, max_bytes)
     summary, items = assemble(cuts, str(number))
@@ -180,7 +183,7 @@ def main():
     parser.add_argument("--budget", type=int, default=8192)
     parser.add_argument("--cursor")
     parser.add_argument("--max-snapshots", type=int, default=128)
-    parser.add_argument("--max-mib", type=int, default=128)
+    parser.add_argument("--max-mib", type=int, default=512)
     args = parser.parse_args()
     result = query(args.archive, args.number, limit=args.limit, budget=args.budget,
                    cursor=args.cursor, max_snapshots=args.max_snapshots,
